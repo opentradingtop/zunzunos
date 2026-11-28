@@ -86,10 +86,10 @@ En casa 1 (el ThinkPad X220, el **administrador**):
 
 1. Red local → **Equipos → Crear una red nueva** (si no la tienes ya).
 2. Pestaña **Internet → Activar el acceso por Internet**. En unos segundos debe salir «Puerto abierto en el router
-   con UPnP (o NAT-PMP, o PCP): 83.45.12.7:7141». Si sale otra cosa, mira [Si el router no abre el puerto](#si-el-router-no-abre-el-puerto).
+   con UPnP (o NAT-PMP, o PCP): 203.0.113.7:7141». Si sale otra cosa, mira [Si el router no abre el puerto](#si-el-router-no-abre-el-puerto).
    La primera vez, la **guardia de red** pregunta si Red local puede salir a Internet: contesta **Permitir siempre**.
 3. **Crear un código de invitación**. Sale algo así como
-   `ZRED1-K7Q2M9XAHT4PW3ZB@83.45.12.7:7141` (ya copiado al portapapeles). Pásaselo a la otra casa por
+   `ZRED1-K7Q2M9XAHT4PW3ZB@203.0.113.7:7141` (ya copiado al portapapeles). Pásaselo a la otra casa por
    teléfono, correo o mensajería. Sirve **una sola vez** y **caduca en 2 días**.
 
 En casa 2 (el ThinkPad Edge):
@@ -99,7 +99,7 @@ En casa 2 (el ThinkPad Edge):
    **Aceptar** en los dos equipos. Si no coincide, **Rechazar**: alguien está en medio.
 6. Listo: el Edge ya es de la red. Su acceso por Internet se activa solo y abre también su puerto si su router lo
    permite. En **Equipos** y en **Internet** se ve cada equipo con su punto verde y por dónde se llega a él
-   («por Internet (83.45.12.7:7141)», «por Internet, a través del relé», «por la red local»).
+   («por Internet (203.0.113.7:7141)», «por Internet, a través del relé», «por la red local»).
 
 Desde ese momento, el administrador comparte carpetas e impresoras de cualquiera de los dos equipos como siempre, y
 los mensajes van y vienen. Se pueden mezclar equipos de la red local y de Internet en la misma red.
@@ -115,7 +115,7 @@ llamar al tuyo el router tiene que reenviarle el puerto TCP **7141**. ZunzúnOS 
 | **UPnP IGD** | busca el router por SSDP (multidifusión 239.255.255.250:1900 y directo a la puerta de enlace), lee su descripción y pide `AddPortMapping` por SOAP; si el puerto está cogido (error 718) prueba el siguiente, y si el router solo admite reenvíos permanentes (725), lo pide permanente |
 | **NAT-PMP** (RFC 6886) | el protocolo de los routers de Apple y de muchos otros; también sirve de último intento |
 | **Dirección pública** | la que dice el router; si no la hay, la que ve el relé (`QUIENSOY`) o, solo si se configura, un servidor STUN |
-| **A mano** | **Direcciones a mano...**: IP o nombres DNS con su puerto, separados por comas (`casa.duckdns.org:7141`, `83.45.12.7:7141`); `*:7141` significa «la IP pública que se vea en cada momento» (para un reenvío hecho a mano en un router con IP dinámica) |
+| **A mano** | **Direcciones a mano...**: IP o nombres DNS con su puerto, separados por comas (`casa.duckdns.org:7141`, `203.0.113.7:7141`); `*:7141` significa «la IP pública que se vea en cada momento» (para un reenvío hecho a mano en un router con IP dinámica) |
 | **Relé** | si nada de lo anterior sirve (ver abajo) |
 
 Cada equipo **anuncia** sus direcciones a los demás con un **número de secuencia** que sube cada vez que cambian;
