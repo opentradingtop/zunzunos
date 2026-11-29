@@ -3,7 +3,7 @@
 #include "kernel.h"
 #include "usbnet.h"
 #define RX 16384
-typedef struct { usbnet_t u; netdev_t n; u8 *rb, *tb; int rlen, roff, pending, reqid, on, fd; u64 last; } un_t;
+typedef struct { usbnet_t u; netdev_t n; u8 *rb, *tb; int rlen, roff, pending, reqid, on, fd; u64 last; int txerr, txlast, txdicho, txok, txmal, txcaidas; } un_t;
 /* --- SMSC LAN95xx: registros por peticiones de fabricante y la PHY interna (direccion 1) por MII --- */
 #define SM_HW_CFG 0x14
 #define SM_PM_CTRL 0x20
@@ -53,7 +53,10 @@ static int rndis_cmd(un_t *x, u8 *msg, int len, u32 want, u8 *resp) {
 static int un_tx(netdev_t *n, const void *p, u32 l) {
     un_t *x = n->priv; usbnet_t *u = &x->u; if (*u->gone) return -1;
     if (u->kind == 4) { u8 *h = x->tb; *(u32 *)h = l | 1u << 13 | 1u << 12; *(u32 *)(h + 4) = l; memcpy(h + 8, p, l); return u->out(u->dev, h, 8 + l) < 0 ? -1 : 0; }
-    if (u->kind == 3) { memcpy(x->tb, p, l); memset(x->tb + l, 0, 1514 - l); return u->out(u->dev, x->tb, 1514) < 0 ? -1 : 0; }
+    if (u->kind == 3) { memcpy(x->tb, p, l); memset(x->tb + l, 0, 1514 - l); int r = u->out(u->dev, x->tb, 1514);
+        if (r < 0) { x->txerr++; x->txlast = r; if (x->txok && !x->txmal && x->txcaidas < 10) { x->txmal = 1; x->txcaidas++; kprintf("usb-red: el iPhone ha dejado de aceptar datos (error %d)\n", r); } return -1; }
+        if (x->txmal) { x->txmal = 0; kprintf("usb-red: el iPhone vuelve a aceptar datos\n"); }
+        if (!x->txok) { x->txok = 1; kprintf("usb-red: el iPhone ya acepta datos (tras %d envios fallidos)\n", x->txerr); } return 0; }
     if (u->kind == 1) { u8 *h = x->tb; memset(h, 0, 44); *(u32 *)h = 1; *(u32 *)(h + 4) = 44 + l; *(u32 *)(h + 8) = 36; *(u32 *)(h + 12) = l; memcpy(h + 44, p, l); return u->out(u->dev, h, 44 + l) < 0 ? -1 : 0; }
     memcpy(x->tb, p, l); return u->out(u->dev, x->tb, l) < 0 ? -1 : 0;
 }
@@ -75,6 +78,9 @@ static int un_rx(netdev_t *n, void *o) {
     if (!x->pending) { if (u->in_start(u->dev, x->rb, u->kind == 3 ? 1516 : RX)) return 0; x->pending = 1; }
     int r = u->in_poll(u->dev); if (r == -1) return 0; x->pending = 0; if (r < 0) return -1; x->rlen = r; x->roff = 0; return un_rx(n, o);
 }
+/* el iPhone no deja pasar datos hasta que el equipo abre una sesion con su lockdownd (user/apps/iphone.c) */
+static void un_dbg(netdev_t *n) { un_t *x = n->priv; if (x->u.kind != 3 || x->txerr == x->txdicho || x->txok) return; x->txdicho = x->txerr;
+    kprintf("usb-red: el iPhone no acepta datos: %d envios fallidos (error %d%s)\n", x->txerr, x->txlast, x->txlast == -2 ? ", no los recoge" : x->txlast == -6 ? ", punto parado" : ""); }
 static int un_link(netdev_t *n) { un_t *x = n->priv; if (*x->u.gone) return 0; if (x->u.kind == 4) return sm_link(x); if (x->u.kind != 3) return 1;
     static u8 cb[64]; static u64 last; static int on; if (ticks - last > 2000) { last = ticks; cb[0] = 0; if (!x->u.ctrl(x->u.dev, 0xC0, 0x45, 0, x->u.data_if, 64, cb)) { int c = cb[0] == 4; if (c != on) kprintf("usb-red: iPhone %s (estado %x)\n", c ? "comparte internet" : "sin compartir: activa Compartir internet y pulsa Confiar", cb[0]); on = c; } } return on; }
 static int hexv(int c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
@@ -102,7 +108,7 @@ static void un_start(void *a) {
         if (u->data_alt) u->ctrl(u->dev, 0x01, 11, u->data_alt, u->data_if, 0, 0);
         u->ctrl(u->dev, 0x21, 0x43, 0x0E, u->ctl_if, 0, 0); x->n.kind = "USB Ethernet";
     }
-    strncpy0(x->n.name, u->kind == 4 ? "eth0" : "usb0", 8); x->n.priv = x; x->n.tx = un_tx; x->n.rx = un_rx; x->n.link = un_link; x->n.gone = u->gone; net_register(&x->n);
+    strncpy0(x->n.name, u->kind == 4 ? "eth0" : "usb0", 8); x->n.priv = x; x->n.tx = un_tx; x->n.rx = un_rx; x->n.link = un_link; x->n.dbg = un_dbg; x->n.gone = u->gone; net_register(&x->n);
 out: kfree(m); kfree(r);
 }
 void usbnet_attach(const usbnet_t *u) { un_t *x = kzalloc(sizeof *x); x->u = *u; kprintf("usb-red: %s (interfaz %d/%d)\n", u->kind == 1 ? "RNDIS (movil Android)" : u->kind == 3 ? "iPhone (Apple)" : u->kind == 4 ? "SMSC LAN95xx" : "CDC-ECM", u->ctl_if, u->data_if); kthread("usb-red", un_start, x); }

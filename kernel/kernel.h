@@ -129,18 +129,23 @@ typedef struct task {
     struct task *next;
     zevent_t evq[EVQ]; volatile u32 evh, evt; volatile int ev_wait;
     u64 cpu_ticks;
+    u64 fsb, gsb; u16 fss, gss; u8 segs;   /* bases FS/GS propias del hilo (Nectar: TEB de Windows); segs = las usa */
 } task_t;
+#define NVR 48
+typedef struct { u64 lo, hi; } vrange_t;   /* zona de memoria reservada por el programa (z_vmem): paginas a demanda */
 typedef struct proc {
     int pid; char name[32]; u64 cr3; u64 brk, brk_base; u64 stack_lo, stack_hi;
     struct file *fds[MAXFD]; volatile int killed; int nthreads; char args[1024]; u64 mem_pages;
     int exit_code;
+    u64 img_lo, img_hi; vrange_t vr[NVR]; int nvr;   /* imagen del programa y zonas reservadas con z_vmem */
 } proc_t;
+int vm_region(proc_t *p, u64 a); long vmem_sys(long op, u64 a, u64 n);
 extern task_t *cur;
 void sched_init(void); void schedule(void); void yield(void); void msleep(u64);
 task_t *kthread(const char *, void (*)(void *), void *);
 void task_block(u64 timeout_ms); void task_wake(task_t *); void timer_tick(void);
 int proc_spawn(const char *path, const char *args); int proc_kill(int pid); void proc_exit(int code) __attribute__((noreturn));
-void task_exit(void) __attribute__((noreturn)); int thread_create(u64 entry, u64 stack, u64 arg);
+void task_exit(void) __attribute__((noreturn)); void thread_exit(int code) __attribute__((noreturn)); int thread_create(u64 entry, u64 stack, u64 arg);
 int vm_fault(u64 addr); int user_ok(const void *p, u64 n); int user_str(const char *p, char *out, int max);
 typedef struct { int pid; int threads; char name[32]; u64 mem_kb; u64 cpu; } zproc_t;
 int proc_list(zproc_t *, int);

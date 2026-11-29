@@ -1760,3 +1760,50 @@ Comprimiendo	-	Compressing
 Comprimir o convertir...	-	Compress or convert...
 Elige uno o más archivos para convertir	-	Choose one or more files to convert
 Elige qué comprimir	-	Choose what to compress
+Néctar	-	Néctar
+El programa ha usado %s!%s, que Néctar todavía no tiene. El programa se cerrará.	-	The program used %s!%s, which Néctar does not have yet. The program will close.
+No se puede leer %s.	-	Cannot read %s.
+No es un programa de Windows (falta la cabecera MZ).	-	This is not a Windows program (the MZ header is missing).
+Es un programa de 16 bits (Windows 3.x u OS/2). Néctar solo ejecuta programas de 32 y 64 bits.	-	This is a 16-bit program (Windows 3.x or OS/2). Néctar only runs 32-bit and 64-bit programs.
+Es un programa de MS-DOS. Néctar solo ejecuta programas de Windows de 32 y 64 bits.	-	This is an MS-DOS program. Néctar only runs 32-bit and 64-bit Windows programs.
+Es un programa para procesadores %s. Néctar ejecuta programas para PC (x86 y x86-64).	-	This program is for %s processors. Néctar runs PC programs (x86 and x86-64).
+La cabecera del programa está dañada.	-	The program header is damaged.
+%s es de %d bits y el programa de %d bits.	-	%s is %d-bit and the program is %d-bit.
+Es un programa de .NET. Néctar todavía no ejecuta programas de .NET.	-	This is a .NET program. Néctar cannot run .NET programs yet.
+No hay sitio en la memoria para %s en la dirección 0x%lx.	-	There is no room in memory for %s at address 0x%lx.
+No se encuentra %s.	-	%s cannot be found.
+El programa se ha detenido en un punto de depuración (DebugBreak).	-	The program stopped at a debugging breakpoint (DebugBreak).
+El programa ha lanzado una excepción de C++ que no ha atrapado. Néctar todavía no tiene excepciones.	-	The program threw a C++ exception it did not catch. Néctar does not support exceptions yet.
+El programa ha lanzado la excepción %08X y se cerrará.	-	The program raised exception %08X and will close.
+El programa ha terminado de forma anormal (abort).	-	The program ended abnormally (abort).
+Error de la biblioteca de C del programa (R60%02d).	-	Error in the program's C library (R60%02d).
+El programa ha llamado a una función virtual pura.	-	The program called a pure virtual function.
+El programa ha terminado (terminate).	-	The program ended (terminate).
+El programa ha pasado un parámetro no válido a la biblioteca de C.	-	The program passed an invalid parameter to the C library.
+Historial: rueda o tecla para volver	-	History: wheel or any key to return
+\n[Néctar] El programa ha terminado (código %d). Pulsa una tecla para cerrar.	-	\n[Néctar] The program has ended (code %d). Press a key to close.
+Anular	-	Abort
+Omitir	-	Ignore
+Nombre del archivo:	-	File name:
+No se encuentra el programa %s.	-	The program %s cannot be found.
+No hay memoria para la pila del programa.	-	There is not enough memory for the program's stack.
+No se puede cargar el programa.	-	The program cannot be loaded.
+Programas de Windows en ZunzúnOS	-	Windows programs on ZunzúnOS
+Elige un programa .exe para ejecutarlo. Néctar sirve para	-	Choose an .exe program to run it. Néctar is meant for
+programas sencillos de 32 y 64 bits (consola y ventanas).	-	simple 32-bit and 64-bit programs (console and windows).
+Elegir programa...	-	Choose program...
+Elige un programa de Windows	-	Choose a Windows program
+Ha fallado una comprobación del programa (assert): %s (%s, línea %u).	-	A check in the program failed (assert): %s (%s, line %u).
+Preparando las claves del emparejamiento...	-	Preparing the pairing keys...
+No se pudo emparejar con el iPhone.	-	Could not pair with the iPhone.
+Desenchufa el iPhone y vuelve a enchufarlo.	-	Unplug the iPhone and plug it back in.
+iPhone emparejado.	-	iPhone paired.
+Abriendo la conexion con el iPhone...	Abriendo la conexión con el iPhone...	Opening the connection with the iPhone...
+Has pulsado «No confiar» en el iPhone.	-	You tapped "Don't Trust" on the iPhone.
+Desenchufa el iPhone y vuelve a enchufarlo para intentarlo de nuevo.	-	Unplug the iPhone and plug it back in to try again.
+En el iPhone, pulsa «Confiar» y escribe tu código.	-	On the iPhone, tap "Trust" and enter your passcode.
+Desbloquea el iPhone.	-	Unlock the iPhone.
+Después aparecerá «¿Confiar en este ordenador?».	-	Then "Trust This Computer?" will appear.
+El iPhone no ha respondido.	-	The iPhone did not respond.
+Para compartir Internet, activa «Punto de acceso personal» en los Ajustes del iPhone.	-	To share the Internet, turn on Personal Hotspot in the iPhone's Settings.
+Cierra esta ventana para cancelar.	-	Close this window to cancel.

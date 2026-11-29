@@ -33,3 +33,9 @@ int rsa_verify_pss(const u8 *n, int nl, const u8 *e, int el, const u8 *sig, int 
 int ecdsa_verify(int curve, const u8 *pub, int pl, const u8 *hash, int hl, const u8 *r, int rl, const u8 *s, int sl); /* curve 256/384, pub = 04|X|Y */
 int ecdh_pub(int curve, u8 *pub, const u8 *priv); int ecdh(int curve, u8 *shared, const u8 *priv, const u8 *peer_pub); int ecdh_p256(u8 *shared, const u8 *priv, const u8 *peer_pub); int ecdh_p256_pub(u8 *pub, const u8 *priv);
 void zc_random(u8 *out, int n);
+void zc_seed(const void *d, int n); /* mezcla mas entropia en el generador */
+/* RSA propio con e = 65537 (emparejar el iPhone, certificado de cliente en TLS); numeros en big endian */
+typedef struct { int nl, pl; u8 n[512], d[512], p[256], q[256], dp[256], dq[256], qi[256]; } zrsa;
+int rsa_keygen(zrsa *k, int bits);                                   /* 1024..4096, multiplo de 64; 0 bien */
+int rsa_sign_pkcs1(const zrsa *k, int alg, const u8 *hash, u8 *sig); /* alg 256/384/512; devuelve k->nl, < 0 error */
+int rsa_sign_pss(const zrsa *k, int alg, const u8 *hash, u8 *sig);

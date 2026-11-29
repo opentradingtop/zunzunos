@@ -28,6 +28,7 @@ struct usbdev {
     int msc, bin, bout; u8 *cbw; u32 tag; blkdev_t *blk; u8 lun; struct usbdev *next;
     int prn_if, prn_alt, pout; u8 *pbuf;
     int net_kind, net_ctl, net_data, net_alt, net_mac, nin, nout; u8 *nbo; u32 nreq;
+    int mxin, mxout; u32 mreq;   /* usbmux del iPhone */
 };
 struct xhc {
     pci_t *pci; volatile u8 *cap, *op, *rt, *db; int csz, slots, ports; u64 *dcbaa; ring_t cmd; u32 *ev; u64 ev_ph; u32 ev_i, ev_cyc; u64 *erst;
@@ -169,6 +170,9 @@ static int xn_ctrl(void *dv, u8 rt, u8 rq, u16 v, u16 i, u16 l, void *p) { retur
 static int xn_out(void *dv, const void *p, u32 n) { usbdev_t *d = dv; if (d->gone) return -1; memcpy(d->nbo, p, n); if (n % 64 == 0) d->nbo[n++] = 0; ep_queue(d, d->nout, V2P(d->nbo), n); int e = wait_ep(d, d->nout, 2000); if (e && e != -1) ep_recover(d, d->nout); return e ? -5 : (int)n; }
 static int xn_in_start(void *dv, void *b, u32 n) { usbdev_t *d = dv; if (d->gone) return -1; d->nreq = n; ep_queue(d, d->nin, V2P(b), n); return 0; }
 static int xn_in_poll(void *dv) { usbdev_t *d = dv; ep_t *p = &d->ep[d->nin]; if (p->busy) { xpoll(d->h); if (p->busy) return d->gone ? -2 : -1; } if (p->code == 1 || p->code == 13) return d->nreq - p->left; if (!d->gone) ep_recover(d, d->nin); return -2; }
+static int xm_out(void *dv, void *dma, u32 n) { usbdev_t *d = dv; if (d->gone) return -1; ep_queue(d, d->mxout, V2P(dma), n); int e = wait_ep(d, d->mxout, 3000); if (e && e != -1) ep_recover(d, d->mxout); return e ? -5 : (int)n; }
+static int xm_in_start(void *dv, void *dma, u32 n) { usbdev_t *d = dv; if (d->gone) return -1; d->mreq = n; ep_queue(d, d->mxin, V2P(dma), n); return 0; }
+static int xm_in_poll(void *dv) { usbdev_t *d = dv; ep_t *p = &d->ep[d->mxin]; if (p->busy) { xpoll(d->h); if (p->busy) return d->gone ? -2 : -1; } if (p->code == 1 || p->code == 13) return d->mreq - p->left; if (!d->gone) ep_recover(d, d->mxin); return -2; }
 static void setup_iface(usbdev_t *d) {
     u8 *cfg = kmalloc(1024), *hr = kmalloc(1024);
     int ci = 0, ncfg = d->dd[17]; if (ncfg > 1) for (int k = 0; k < ncfg && k < 8; k++) { int kn; if (ctrl(d, 0x80, 6, 0x200 | k, 0, 9, cfg)) continue; int t2 = MIN(*(u16 *)(cfg + 2), 1024); if (ctrl(d, 0x80, 6, 0x200 | k, 0, t2, cfg)) continue; int net = usbnet_pick_cfg(cfg, t2, k, &kn); if (k == 0 && kn && !net) break; if (net) { ci = k; break; } }
@@ -192,6 +196,7 @@ static void setup_iface(usbdev_t *d) {
             else if (cls == 8 && prot == 0x50 && !msc_taken) { kind = 2; msc_if = x[2]; }
             else if (cls == 9) { kind = 3; hub = 1; }
             else if (cls == 7 && sub == 1 && (prot == 1 || prot == 2) && !d->pout) { kind = 4; d->prn_if = x[2]; d->prn_alt = x[3]; }
+            else if (usbnet_is_usbmux(cls, sub, prot) && !d->mxin) kind = 7;
         } else if (t == 0x21 && kind == 1) hrl[d->nhid] = *(u16 *)(x + 7);
         else if (t == 0x24 && kind == 6 && x[2] == 0x0F) d->net_mac = x[3];
         else if (t == 5 && kind) {
@@ -204,6 +209,7 @@ static void setup_iface(usbdev_t *d) {
             else if (kind == 2 && at == 2) { if (in) d->bin = dci; else d->bout = dci; if (d->bin && d->bout) msc_taken = 1; }
             else if (kind == 4 && at == 2 && !in) d->pout = dci;
             else if (kind == 5 && at == 2) { if (in) d->nin = dci; else d->nout = dci; }
+            else if (kind == 7 && at == 2) { if (in) d->mxin = dci; else d->mxout = dci; }
         }
     }
     if (maxdci > 1 && cfg_commit(d, maxdci)) { kprintf("usb: configure endpoint fallo\n"); goto out; }
@@ -217,6 +223,7 @@ static void setup_iface(usbdev_t *d) {
         hid_arm(d, h);
     }
     if (d->nin && d->nout && d->net_kind) { d->nbo = dma_alloc(4096); usbnet_t u = {d, &d->gone, d->net_kind, d->net_ctl, d->net_data, d->net_alt, d->net_mac, xn_ctrl, xn_out, xn_in_start, xn_in_poll}; usbnet_attach(&u); }
+    if (d->mxin && d->mxout) { imux_t m = {d, &d->gone, d->ep[d->mxout].mps, xm_out, xm_in_start, xm_in_poll}; imux_attach(&m); }
     if (d->pout) { d->pbuf = dma_alloc(16384); u8 *id = kmalloc(1024); memset(id, 0, 1024); if (ctrl(d, 0xA1, 0, 0, d->prn_if << 8 | d->prn_alt, 1023, id)) id[0] = id[1] = 0; usbprn_add(d->vid, d->pid, id, xprn_wr, d, &d->gone); kfree(id); }
     if (msc_taken) { (void)msc_if; d->msc = 1; d->cbw = dma_alloc(4096); kprintf("usb: almacenamiento (ranura %d)\n", d->slot); kthread("usb-msc", msc_start, d); }
     else if (hub) {

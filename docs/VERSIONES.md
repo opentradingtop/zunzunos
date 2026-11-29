@@ -3,6 +3,65 @@
 La cifra está en `user/lib/version.h` y sube con cada actualización que se graba en la memoria USB o se publica.
 Se ve en Acerca de y en la primera línea del registro de arranque (y por tanto en `DIAGNOST.TXT`).
 
+## 2.12 — 29/11/2026
+
+- **iPhone: con la 2.11 ya empareja, abre la sesión (TLS 1.2) y recibe dirección por DHCP, pero no pasaba nada más.**
+  - `iphone` ya no se cierra al tener dirección: sigue vivo mientras el iPhone esté enchufado y vacía su canal usbmux,
+    como hace usbmuxd en Linux (si nadie lo lee, el iPhone puede quedarse atascado). Al desenchufarlo lo anota.
+  - Al recibir la dirección por DHCP se pregunta enseguida por la MAC de la puerta de enlace: el iPhone nunca pregunta
+    por la nuestra. Y una consulta DNS que no puede salir porque aún falta esa MAC espera la respuesta del ARP en vez
+    de gastar los tres intentos en el mismo instante.
+  - `DIAGNOST.TXT`: durante los 3 primeros minutos con dirección, una línea `red:` cada 10 s con lo recibido y enviado
+    y si la puerta contesta; `red: DNS sin respuesta (...)`; `usb-red: el iPhone ha dejado de aceptar datos` /
+    `vuelve a aceptar datos`. La dirección de la línea `COMPARTE INTERNET` sale en el orden correcto.
+  - Escritorio: si se desenchufa y se vuelve a enchufar el iPhone muy deprisa, `iphone` se lanza igualmente.
+  - **Probado en el X220: hay Internet por el cable del iPhone**, el navegador abre páginas HTTPS y la Radio suena.
+    Pendiente: si la pantalla del iPhone se bloquea, deja de aceptar datos hasta desenchufarlo y enchufarlo.
+
+## 2.11 — 29/11/2026
+
+- **iPhone: la sesión no se abría tras pulsar «Confiar».** `z_time` da {segundo, minuto, hora, día, mes, año} y el
+  programa `iphone` lo leía al revés, así que los certificados del emparejamiento salían con fechas imposibles
+  (`00242417291126Z`). El iPhone los guardaba al emparejar, pero luego no podía montar con ellos el TLS de la sesión y
+  cortaba la conexión («respuesta no válida del servidor 55/00»); sin sesión, iOS no deja pasar datos por el cable
+  (`rx=0 tx=0`). En el Mac no se veía porque la prueba toma la fecha del Mac.
+  - Los registros guardados con esas fechas se borran y se empareja de nuevo (el iPhone vuelve a pedir «Confiar»).
+  - Los certificados con fechas imposibles ya no se crean (`zx509_make` los rechaza; prueba en `t_cert`).
+  - `DIAGNOST.TXT` dice más: el error del usbmux junto al del TLS, «el servidor no contesta al saludo o cierra la
+    conexión» en vez de `55/00`, y `usb-red: el iPhone no acepta datos ... (error N)` / `el iPhone ya acepta datos`.
+
+## 2.10 — 29/11/2026
+
+- **Néctar** (`docs/NECTAR.md`): ejecuta programas de Windows (`.exe` de 32 y 64 bits, de consola y de ventanas), al
+  estilo de Wine y con código propio: cargador PE, puente entre los modos de 32 y 64 bits del procesador y versiones
+  propias de kernel32, msvcrt/ucrt, user32 y gdi32 (ventanas, menús, diálogos de los recursos, controles estándar,
+  dibujo GDI, consola con colores, archivos, hilos). Está en Inicio → Sistema → Néctar; los `.exe` se abren con
+  doble clic en Archivos.
+- Núcleo: cabecera de programa `ZUNAPP02` con dirección de carga; llamadas 118 `z_vmem` (memoria en una dirección
+  concreta), 119 (bases de `fs` y `gs` de cada hilo) y 120 (terminar un hilo); segmento de código de 32 bits.
+- Escritorio: un acceso directo a un programa (`ZACCESO1` + `/rd/bin/programa`) lo abre y se dibuja con su icono.
+- Terminal: un programa con varios argumentos recibe el resto de la línea.
+- Pruebas: `tools/nectar_test.py` (8 programas de Windows propios, 66 comprobaciones en QEMU).
+- Se grabó en la memoria junto con lo de la 2.9 (emparejamiento del iPhone).
+
+## 2.9 — 28/11/2026
+
+- **iPhone: emparejamiento propio** (`docs/IPHONE.md`). iOS solo comparte Internet por el cable con un ordenador en el
+  que se ha pulsado «Confiar». Al enchufar el iPhone, el escritorio lanza `iphone`, que lo empareja la primera vez
+  (ventana con «Desbloquea el iPhone» y «pulsa Confiar») y en las siguientes abre la sesión con el registro guardado
+  en `/sys/ZUNZUN/IPHONE`. Cada paso queda en `DIAGNOST.TXT` (líneas `iphone:`).
+  - usbmux (`user/lib/zusbmux.c`): saludo de versión 2, `SETUP` y TCP reducido hasta el lockdownd (puerto 62078).
+  - lockdownd (`user/lib/ziphone.c`): `Pair` con certificados propios y `StartSession` con TLS y certificado del equipo.
+  - Probado desde el Mac contra un iPhone SE de 2.ª generación con iOS 27.2.1: empareja y abre la sesión (TLS 1.2).
+    Falta comprobar en el X220 que, emparejado, el iPhone pasa datos.
+- Criptografía: generar claves RSA (Miller-Rabin) y firmar con PKCS#1 v1.5 y PSS; certificados X.509 y claves PEM
+  (`user/lib/zcert.c`); listas de propiedades de Apple en XML (`user/lib/zplist.c`).
+- TLS: presenta certificado de cliente cuando el programa lo da (TLS 1.3 con RSA-PSS y TLS 1.2 con PKCS#1); sin nombre
+  de servidor no envía SNI.
+- Núcleo: canales usbmux del iPhone en EHCI y xHCI (aún no en la Raspberry Pi) y llamada 117 `z_imux`.
+- Pruebas: `tools/pruebas/iphone/correr.sh` (RSA, plist, certificados y TLS contra OpenSSL y Python; con un iPhone
+  emparejado en el Mac, usbmux propio de ida y vuelta hasta el iPhone de verdad).
+
 ## 2.8 — 28/11/2026
 
 - **Red local por Internet** (`docs/RED.md`): los equipos de una misma red se conectan también entre casas

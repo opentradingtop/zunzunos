@@ -3,6 +3,7 @@
 #define HS16(x) __builtin_bswap16(x)
 #define HL32(x) __builtin_bswap32(x)
 static netdev_t *nic; static u32 my_ip, my_mask, my_gw, my_dns; static int dhcp_ok; static mutex_t nl;
+static u64 dhcp_at; static int gw_dicho, dns_dichos;   /* registro de arranque: los primeros minutos con direccion */
 static u8 BCAST[6] = {255, 255, 255, 255, 255, 255};
 typedef struct { u32 ip; u8 mac[6]; u64 t; } arp_t; static arp_t arpt[32];
 #define RXS 65536
@@ -61,7 +62,8 @@ static void dhcp_rx(const u8 *b, u32 n) {
     for (u32 i = 240; i + 1 < n && b[i] != 255;) { u8 c = b[i], l = b[i + 1]; if (!c) { i++; continue; } const u8 *v = b + i + 2; if (c == 53) type = v[0]; else if (c == 1) memcpy(&mask, v, 4); else if (c == 3) memcpy(&gw, v, 4); else if (c == 6) memcpy(&dns, v, 4); else if (c == 54) memcpy(&srv, v, 4); i += l + 2; }
     if (type == 2 && dh_state == 1) { offer_ip = yi; offer_srv = srv; dh_state = 2; dhcp_send(3); dh_next = ticks + 2000; }
     else if (type == 5 && dh_state == 2) { ll_on = 0; my_ip = yi; my_mask = mask ? mask : 0xFFFFFF; my_gw = gw; my_dns = dns ? dns : gw; dh_state = 3; dhcp_ok = 1;
-        kprintf("red: IP %d.%d.%d.%d puerta %d.%d.%d.%d dns %d.%d.%d.%d\n", yi & 255, yi >> 8 & 255, yi >> 16 & 255, yi >> 24, gw & 255, gw >> 8 & 255, gw >> 16 & 255, gw >> 24, my_dns & 255, my_dns >> 8 & 255, my_dns >> 16 & 255, my_dns >> 24); }
+        kprintf("red: IP %d.%d.%d.%d puerta %d.%d.%d.%d dns %d.%d.%d.%d\n", yi & 255, yi >> 8 & 255, yi >> 16 & 255, yi >> 24, gw & 255, gw >> 8 & 255, gw >> 16 & 255, gw >> 24, my_dns & 255, my_dns >> 8 & 255, my_dns >> 16 & 255, my_dns >> 24);
+        dhcp_at = ticks; gw_dicho = 0; dns_dichos = 0; if (my_gw) { static u8 z[6]; arp_send(1, z, BCAST, my_gw); } }   /* el iPhone nunca pregunta por nuestra MAC: se pregunta por la suya ya */
     else if (type == 6) { dh_state = 0; dh_next = ticks + 1000; }
 }
 /* --- TCP --- */
@@ -162,7 +164,7 @@ static void udp_rx(u32 src, const u8 *u, u32 n) {
 static void rx_frame(u8 *f, int n) {
     if (n < 14) return; u16 t = HS16(*(u16 *)(f + 12)); u8 *p = f + 14; n -= 14;
     if (t == 0x806 && n >= 28) {
-        u32 sip, tip; memcpy(&sip, p + 14, 4); memcpy(&tip, p + 24, 4); u16 op = HS16(*(u16 *)(p + 6)); if (sip) arp_store(sip, p + 8);
+        u32 sip, tip; memcpy(&sip, p + 14, 4); memcpy(&tip, p + 24, 4); u16 op = HS16(*(u16 *)(p + 6)); if (sip) arp_store(sip, p + 8); if (sip && sip == my_gw && !gw_dicho) { gw_dicho = 1; kprintf("red: la puerta de enlace contesta (ARP)\n"); }
         if (op == 1 && tip == my_ip && my_ip) arp_send(2, p + 8, p + 8, sip);
     } else if (t == 0x800 && n >= 20) {
         u32 hl = (p[0] & 15) * 4, tl = HS16(*(u16 *)(p + 2)); if (tl > (u32)n || hl > tl) return; u32 src, dst; memcpy(&src, p + 12, 4); memcpy(&dst, p + 16, 4);
@@ -188,7 +190,8 @@ static void net_thread(void *a) {
           if (l && link_at && !dhcp_ok && !ll_on && ticks - link_at > 12000) { u8 a = 1 + nic->mac[4] % 254, b = nic->mac[5] ? nic->mac[5] : 1; my_ip = 169 | 254 << 8 | (u32)a << 16 | (u32)b << 24; my_mask = 0xFFFF; my_gw = 0; my_dns = 0; ll_on = 1;
             kprintf("red: sin DHCP, direccion local 169.254.%d.%d\n", a, b); } }
         if (ticks >= dh_next && dh_state < 3) { if (dh_state == 0 || dh_state == 2) dh_state = 1; dhcp_send(1); dh_next = ticks + 2000; }
-        if (ticks >= next_log) { next_log = ticks + 5000; int l = nic->link(nic); if (l != last_link || (!dhcp_ok && ticks < 90000)) kprintf("red: enlace=%d dhcp=%d estado=%d rx=%lu tx=%lu t=%lu\n", l, dhcp_ok, dh_state, nic->rxp, nic->txp, ticks); if (!dhcp_ok && nic->dbg) nic->dbg(nic); last_link = l; }
+        if (ticks >= next_log) { next_log = ticks + 5000; int l = nic->link(nic); static int vez; vez++; int pronto = dhcp_ok && ticks - dhcp_at < 180000 && vez % 2 == 0;
+            if (l != last_link || (!dhcp_ok && ticks < 90000) || pronto) kprintf("red: enlace=%d dhcp=%d estado=%d rx=%lu tx=%lu t=%lu%s\n", l, dhcp_ok, dh_state, nic->rxp, nic->txp, ticks, !dhcp_ok ? "" : gw_dicho ? " puerta con ARP" : " puerta sin ARP"); if (!dhcp_ok && nic->dbg) nic->dbg(nic); last_link = l; }
         if (ticks >= next_tcp) { next_tcp = ticks + 5; tcp_timers(); }
         mutex_unlock(&nl);
         if (!busy) msleep(1);
@@ -275,11 +278,14 @@ int net_dns(const char *h, u32 *ip) {
     file_t *f = sock_file(2); if (!f) return E_NOMEM; ((sock_t *)f->priv)->trusted = 1; u8 q[300], r[600]; u16 id = rdtsc(); memset(q, 0, 12); *(u16 *)q = id; q[2] = 1; q[5] = 1; int n = 12;
     for (const char *p = h; *p;) { const char *e = strchr(p, '.'); int l = e ? e - p : (int)strlen(p); if (l > 63 || n + l + 6 > 290) { sock_close(f); return E_INVAL; } q[n++] = l; memcpy(q + n, p, l); n += l; p += l; if (*p) p++; }
     q[n++] = 0; q[n++] = 0; q[n++] = 1; q[n++] = 0; q[n++] = 1; int res = E_TIMEOUT;
-    for (int t = 0; t < 3 && res == E_TIMEOUT; t++) {
-        if (sock_sendto(f, my_dns, 53, q, n) < 0) continue; i64 g = sock_recv(f, r, sizeof r, 1500); if (g < 12 || *(u16 *)r != id) continue;
+    int env = 0;
+    for (int t = 0; t < 5 && res == E_TIMEOUT; t++) {
+        if (sock_sendto(f, my_dns, 53, q, n) < 0) { msleep(400); continue; } env++; i64 g = sock_recv(f, r, sizeof r, 1500); if (g < 12 || *(u16 *)r != id) continue;
         int an = r[6] << 8 | r[7], qd = r[4] << 8 | r[5], o = 12; res = E_NOENT;
         for (int i = 0; i < qd; i++) { while (o < g && r[o]) { if (r[o] >= 192) { o++; break; } o += r[o] + 1; } o += 5; }
         for (int i = 0; i < an && o + 12 <= g; i++) { while (o < g && r[o]) { if (r[o] >= 192) { o++; break; } o += r[o] + 1; } o++; int ty = r[o] << 8 | r[o + 1], rl = r[o + 8] << 8 | r[o + 9]; o += 10; if (ty == 1 && rl == 4) { memcpy(ip, r + o, 4); res = 0; break; } o += rl; }
     }
-    sock_close(f); return res;
+    sock_close(f);
+    if (res == E_TIMEOUT && dns_dichos < 6) { dns_dichos++; kprintf("red: DNS sin respuesta (%d consultas enviadas, puerta %s)\n", env, gw_dicho ? "contesta" : "sin ARP"); }
+    return res;
 }

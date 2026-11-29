@@ -29,7 +29,9 @@ u64 syscall_dispatch(regs_t *r) {
     case 8: { UCHK(a, sizeof(zsys_t)); zsys_t *s = (zsys_t *)a; zproc_t t[64];
         { extern u8 net_first_mac[6]; memcpy(s->hwmac, net_first_mac, 6); } s->mem_total = pmm_total_pages() * 4096; s->mem_free = pmm_free_pages() * 4096; s->uptime_ms = ticks * 1000 / HZ; s->scr_w = scr_w; s->scr_h = scr_h;
         s->nproc = proc_list(t, 64); s->boot_mode = bi.boot_mode; memcpy(s->cpu, cpu_brand, 49); s->tsc_khz = tsc_khz; s->layout = key_layout; return 0; }
-    case 9: { proc_t *p = cur->proc; u64 o = p->brk; i64 inc = a; if (inc < 0 || o + inc > USER_BRK_MAX) return 0; p->brk = o + ALIGN(inc, 16); return o; }
+    case 9: { proc_t *p = cur->proc; u64 o = p->brk; i64 inc = a; if (inc < 0 || o + inc > USER_BRK_MAX) return 0;
+        for (int i = 0; i < p->nvr; i++) if (o + inc > p->vr[i].lo && o < p->vr[i].hi) return 0;   /* no pisar las zonas de z_vmem */
+        p->brk = o + ALIGN(inc, 16); return o; }
     case 10: UCHK(b - 8, 8); return thread_create(a, b, c);
     case 11: UCHK(a, 1024); memcpy((void *)a, cur->proc->args, 1024); return 0;
     case 12: { char m[256]; if (user_str((char *)a, m, 256) < 0) return E_INVAL; kprintf("[%s] %s\n", cur->proc->name, m); return 0; }
@@ -110,8 +112,23 @@ u64 syscall_dispatch(regs_t *r) {
     case 106: { char n[16]; if (user_str((char *)a, n, 16) < 0) return E_INVAL; return blk_eject(n); }
     /* clonador: 0 desmontar todas las particiones de un disco (sin retirarlo), 1 contador de escrituras del disco,
        2 congelar sus unidades (solo lectura tras escribir lo pendiente), 3 descongelarlas */
+    case 117: { if (sess_guest()) return E_ACCES; if ((a == 1 || a == 2) && c > 0) UCHK(b, c); extern long imux_sys(long, long, long, long); return imux_sys(a, b, c, d); }   /* usbmux del iPhone */
     case 116: { char n[16]; if (user_str((char *)b, n, 16) < 0) return E_INVAL; blkdev_t *k = blk_find(n); if (!k) return E_NOENT; while (k->parent) k = k->parent;
         if (a == 0) { vfs_sync(); blk_sync(); vfs_umount_dev(k); return 0; } if (a == 1) return (long)(k->wcount & (~0UL >> 2)); if (a == 2 || a == 3) return vfs_freeze(k, a == 2); return E_INVAL; }
+    /* Nectar (programas de Windows): 118 reservar memoria en una direccion concreta; 119 bases FS/GS del hilo
+       (0 poner FS, 1 poner GS, 2 leer FS, 3 leer GS) */
+    case 118: return vmem_sys(a, b, c);
+    case 120: thread_exit((int)a);   /* terminar solo este hilo */
+    case 119:
+#ifdef __arm__
+        return E_NOSYS;
+#else
+        if (a == 2) return cur->fsb; if (a == 3) return cur->gsb;
+        if (a > 1 || b >= USER_TOP) return E_INVAL;
+        if (!cur->segs) { cur->segs = 1; __asm__ volatile("mov %%fs, %0" : "=r"(cur->fss)); __asm__ volatile("mov %%gs, %0" : "=r"(cur->gss)); }
+        if (a == 0) { cur->fsb = b; wrmsr(0xC0000100, b); } else { cur->gsb = b; wrmsr(0xC0000101, b); }
+        return 0;
+#endif
     case 90: if (a == 1) acpi_reboot(); else acpi_poweroff(); return 0;
     case 91: { UCHK(a, b * sizeof(zpci_t)); zpci_t *o = (zpci_t *)a; int n = MIN((int)b, pci_count);
         for (int i = 0; i < n; i++) { pci_t *p = &pci_devs[i]; o[i] = (zpci_t){p->bus, p->dev, p->fn, p->cls, p->sub, p->pif, p->vendor, p->device}; } return n; }

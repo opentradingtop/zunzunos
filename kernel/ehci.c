@@ -18,7 +18,7 @@ typedef struct { qh_t *qh; qtd_t *td[NTD]; int mps, num, in, periodic; } eep_t;
 typedef struct ehc ehc_t;
 typedef struct edev {
     ehc_t *h; struct edev *next, *hub, *child[16]; int addr, speed, gone, port, tt_addr, tt_port, is_hub, nports, nhid, rootp;
-    eep_t ep0, hep[4], bin, bout, pout, nin, nout; int prn_if, prn_alt, net_kind, net_ctl, net_data, net_alt, net_mac; u8 *pbuf, *nbo; u32 nreq; hidif_t hif[4]; u8 *buf, *cbw; u8 dd[18]; u32 tag; blkdev_t *blk; u8 lun;
+    eep_t ep0, hep[4], bin, bout, pout, nin, nout, min, mout; u32 mreq; int prn_if, prn_alt, net_kind, net_ctl, net_data, net_alt, net_mac; u8 *pbuf, *nbo; u32 nreq; hidif_t hif[4]; u8 *buf, *cbw; u8 dd[18]; u32 tag; blkdev_t *blk; u8 lun;
 } edev_t;
 struct ehc {
     volatile u8 *cap, *op; int ports, next_addr, id; u32 *frames; qh_t *ahead, *phead[8]; int pload[8]; u8 *pool; int pool_off;
@@ -125,9 +125,12 @@ static void msc_start(void *a) {
 static void hid_arm(edev_t *d, int i) { eep_t *e = &d->hep[i]; hidif_t *f = &d->hif[i]; td_fill(e->td[0], P_IN, 0, V2P(f->rep), f->rep_len, 0, 0); mb(); e->qh->next = PA(e->td[0]); }
 static int eprn_wr(void *ctx, const void *p, u32 n) { edev_t *d = ctx; if (d->gone) return -1; memcpy(d->pbuf, p, n); int e = bulk(d, &d->pout, d->pbuf, n, 90000); if (e) { if (!d->gone) clear_halt(d, &d->pout); return -5; } return (int)n; }
 static int en_ctrl(void *dv, u8 rt, u8 rq, u16 v, u16 i, u16 l, void *p) { return ctrl(dv, rt, rq, v, i, l, p); }
-static int en_out(void *dv, const void *p, u32 n) { edev_t *d = dv; if (d->gone) return -1; memcpy(d->nbo, p, n); if (n % 64 == 0) d->nbo[n++] = 0; int e = bulk(d, &d->nout, d->nbo, n, 2000); if (e) { if (!d->gone) clear_halt(d, &d->nout); return -5; } return (int)n; }
+static int en_out(void *dv, const void *p, u32 n) { edev_t *d = dv; if (d->gone) return -1; memcpy(d->nbo, p, n); if (n % 64 == 0) d->nbo[n++] = 0; int e = bulk(d, &d->nout, d->nbo, n, 2000); if (e) { if (!d->gone) clear_halt(d, &d->nout); return e < 0 ? e : -5; } return (int)n; }
 static int en_in_start(void *dv, void *b, u32 n) { edev_t *d = dv; if (d->gone) return -1; d->nreq = n; eep_t *e = &d->nin; td_fill(e->td[0], P_IN, 0, V2P(b), n, 0, 1); mb(); e->qh->next = PA(e->td[0]); return 0; }
 static int en_in_poll(void *dv) { edev_t *d = dv; eep_t *e = &d->nin; u32 t = e->td[0]->token; if (t & ST_ACTIVE) { if (e->qh->token & ST_HALT) { ep_clear(e, 1); if (!d->gone) clear_halt(d, e); return -2; } return d->gone ? -2 : -1; } if (t & ST_ERR) { ep_clear(e, 1); if (!d->gone) clear_halt(d, e); return -2; } return d->nreq - ((t >> 16) & 0x7FFF); }
+static int em_out(void *dv, void *dma, u32 n) { edev_t *d = dv; if (d->gone) return -1; int e = bulk(d, &d->mout, dma, n, 3000); if (e) { if (!d->gone) clear_halt(d, &d->mout); return -5; } return (int)n; }
+static int em_in_start(void *dv, void *dma, u32 n) { edev_t *d = dv; if (d->gone) return -1; d->mreq = n; eep_t *e = &d->min; td_fill(e->td[0], P_IN, 0, V2P(dma), n, 0, 1); mb(); e->qh->next = PA(e->td[0]); return 0; }
+static int em_in_poll(void *dv) { edev_t *d = dv; eep_t *e = &d->min; u32 t = e->td[0]->token; if (t & ST_ACTIVE) { if (e->qh->token & ST_HALT) { ep_clear(e, 1); if (!d->gone) clear_halt(d, e); return -2; } return d->gone ? -2 : -1; } if (t & ST_ERR) { ep_clear(e, 1); if (!d->gone) clear_halt(d, e); return -2; } return d->mreq - ((t >> 16) & 0x7FFF); }
 static void configure(edev_t *d) {
     u8 *c = kmalloc(1024), *hr = kmalloc(1024); int hrl[4] = {0}, kind = 0, msc = 0, hub = 0; hidif_t *ch = 0; ehc_t *h = d->h; (void)h;
     int ci = 0, ncfg = d->dd[17]; if (ncfg > 1) for (int k = 0; k < ncfg && k < 8; k++) { int kn; if (ctrl_retry(d, 0x80, 6, 0x200 | k, 0, 9, c)) continue; int t2 = MIN(*(u16 *)(c + 2), 1024); if (ctrl_retry(d, 0x80, 6, 0x200 | k, 0, t2, c)) continue; int net = usbnet_pick_cfg(c, t2, k, &kn); if (k == 0 && kn && !net) break; if (net) { ci = k; break; } }
@@ -136,7 +139,7 @@ static void configure(edev_t *d) {
     int tl = MIN(*(u16 *)(c + 2), 1024); if (ctrl_retry(d, 0x80, 6, 0x200 | ci, 0, tl, c)) goto out; u8 cv = c[5];
     for (int i = 0; i + 2 <= tl && c[i]; i += c[i]) {
         u8 *x = c + i; int t = x[1];
-        if (t == 4) { int cl = x[5], su = x[6], pr = x[7]; kind = 0; ch = 0; int iph = usbnet_is_ipheth(cl, su, pr); if (x[3] && !(cl == 0x0A && d->net_kind == 2 && !d->nin.qh) && !(iph && d->net_kind == 3 && !d->nin.qh)) continue; if (iph && !x[3] && !d->net_kind) { d->net_kind = 3; d->net_ctl = x[2]; kind = 0; continue; } int nk = usbnet_ctl_kind(cl, su, pr); if (x[3]) { kind = 5; d->net_alt = x[3]; d->net_data = x[2]; continue; } if (nk && !d->net_kind) { kind = 6; d->net_kind = nk; d->net_ctl = x[2]; continue; } if (cl == 0x0A && d->net_kind && !d->nin.qh) { kind = 5; d->net_data = x[2]; continue; } if (cl == 3 && d->nhid < 4) { ch = &d->hif[d->nhid]; memset(ch, 0, sizeof *ch); ch->ifn = x[2]; ch->is_kbd = su == 1 && pr == 1; kind = 1; } else if (cl == 8 && pr == 0x50 && !msc) kind = 2; else if (cl == 7 && su == 1 && (pr == 1 || pr == 2) && !d->pout.qh) { kind = 4; d->prn_if = x[2]; d->prn_alt = x[3]; } else if (cl == 9) { kind = 3; hub = 1; } }
+        if (t == 4) { int cl = x[5], su = x[6], pr = x[7]; kind = 0; ch = 0; int iph = usbnet_is_ipheth(cl, su, pr); if (x[3] && !(cl == 0x0A && d->net_kind == 2 && !d->nin.qh) && !(iph && d->net_kind == 3 && !d->nin.qh)) continue; if (iph && !x[3] && !d->net_kind) { d->net_kind = 3; d->net_ctl = x[2]; kind = 0; continue; } int nk = usbnet_ctl_kind(cl, su, pr); if (x[3]) { kind = 5; d->net_alt = x[3]; d->net_data = x[2]; continue; } if (nk && !d->net_kind) { kind = 6; d->net_kind = nk; d->net_ctl = x[2]; continue; } if (cl == 0x0A && d->net_kind && !d->nin.qh) { kind = 5; d->net_data = x[2]; continue; } if (cl == 3 && d->nhid < 4) { ch = &d->hif[d->nhid]; memset(ch, 0, sizeof *ch); ch->ifn = x[2]; ch->is_kbd = su == 1 && pr == 1; kind = 1; } else if (cl == 8 && pr == 0x50 && !msc) kind = 2; else if (cl == 7 && su == 1 && (pr == 1 || pr == 2) && !d->pout.qh) { kind = 4; d->prn_if = x[2]; d->prn_alt = x[3]; } else if (cl == 9) { kind = 3; hub = 1; } else if (usbnet_is_usbmux(cl, su, pr) && !d->min.qh) kind = 7; }
         else if (t == 0x21 && kind == 1) hrl[d->nhid] = *(u16 *)(x + 7);
         else if (t == 0x24 && kind == 6 && x[2] == 0x0F) d->net_mac = x[3];
         else if (t == 5 && kind) {
@@ -145,6 +148,7 @@ static void configure(edev_t *d) {
             else if (kind == 2 && at == 2) { eep_t *e = in ? &d->bin : &d->bout; ep_init(d, e, n, in, mps, 2); if (d->bin.qh && d->bout.qh) msc = 1; }
             else if (kind == 4 && at == 2 && !in && !d->pout.qh) ep_init(d, &d->pout, n, 0, mps, 2);
             else if (kind == 5 && at == 2) { eep_t *e = in ? &d->nin : &d->nout; if (!e->qh) ep_init(d, e, n, in, mps, 2); }
+            else if (kind == 7 && at == 2) { eep_t *e = in ? &d->min : &d->mout; if (!e->qh) ep_init(d, e, n, in, mps, 2); }
         }
     }
     if (ctrl_retry(d, 0, 9, cv, 0, 0, 0)) { kprintf("ehci: SET_CONFIGURATION fallo\n"); goto out; }
@@ -154,6 +158,7 @@ static void configure(edev_t *d) {
         ctrl(d, 0x21, 0x0A, 0, f->ifn, 0, 0); kprintf("ehci: HID %s dir %d velocidad %d%s\n", f->is_kbd || f->kb ? "teclado" : f->joy ? "mando" : f->xs ? "puntero" : "otro", d->addr, d->speed, f->absolute ? " absoluto" : ""); hid_arm(d, i);
     }
     if (d->nin.qh && d->nout.qh && d->net_kind) { d->nbo = dma_alloc(4096); usbnet_t u = {d, &d->gone, d->net_kind, d->net_ctl, d->net_data, d->net_alt, d->net_mac, en_ctrl, en_out, en_in_start, en_in_poll}; usbnet_attach(&u); }
+    if (d->min.qh && d->mout.qh) { imux_t m = {d, &d->gone, d->mout.mps, em_out, em_in_start, em_in_poll}; imux_attach(&m); }
     if (d->pout.qh) { d->pbuf = dma_alloc(16384); u8 *id = kmalloc(1024); memset(id, 0, 1024); if (ctrl(d, 0xA1, 0, 0, d->prn_if << 8 | d->prn_alt, 1023, id)) id[0] = id[1] = 0; usbprn_add(*(u16 *)(d->dd + 8), *(u16 *)(d->dd + 10), id, eprn_wr, d, &d->gone); kfree(id); }
     if (msc) { d->cbw = dma_alloc(4096); kprintf("ehci: almacenamiento dir %d\n", d->addr); kthread("usb-msc", msc_start, d); }
     else if (hub) {

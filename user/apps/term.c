@@ -63,6 +63,8 @@ static void test_ro(const char *p) { long n; char *d = z_readfile(p, &n); char m
 static void tone(int hz, int ms) { int n = 48 * ms; short *b = malloc(n * 4); double ph = 0, st = 6.283185307 * hz / 48000; for (int i = 0; i < n; i++) { short v = z_sin(ph) * 9000; b[i * 2] = v; b[i * 2 + 1] = v; ph += st; if (ph > 6.283185307) ph -= 6.283185307; } z_audio(b, n * 4); free(b); }
 static void ping(const char *h) { u32 ip; int e = z_dns(h, &ip); if (e) { err(h, e); return; } char s[16]; z_fmt_ip(ip, s); say("PING %s (%s)\n", h, s); int ok = 0; for (int i = 1; i <= 4; i++) { int r = z_ping(ip, 1500, i); if (r >= 0) { say(_("respuesta %d: %d ms\n"), i, r); ok++; } else say(_("respuesta %d: %s\n"), i, z_errstr(r)); flush2(); z_sleep(200); } char m[80]; snprintf(m, 80, "[prueba] ping %s: %d/4", h, ok); z_log(m); }
 static void run(char *ln) {
+    /* resto de la linea tras la orden: un programa con varios argumentos los recibe todos (nectar RUTA.exe args) */
+    char rest[1024] = ""; { const char *r = ln; while (isspace(*r)) r++; while (*r && !isspace(*r)) r++; while (isspace(*r)) r++; strncpy0(rest, r, sizeof rest); }
     char *v[16]; int n = argv_split(ln, v); if (!n) return; char p[256], q[256]; const char *c = v[0]; { static const char *al[][2] = {{"disks", "discos"}, {"date", "fecha"}, {"keyboard", "teclado"}, {"open", "abrir"}, {"net", "red"}, {"server", "servidor"}, {"unlock", "desbloquear"}, {"tone", "tono"}, {"sound", "sonido"}, {"poweroff", "apagar"}, {"shutdown", "apagar"}, {"reboot", "reiniciar"}, {"restart", "reiniciar"}, {"brightness", "brillo"}, {"quit", "salir"}}; for (int i = 0; i < 15; i++) if (!strcmp(c, al[i][0])) c = al[i][1]; } char *a1 = n > 1 ? v[1] : 0, *a2 = n > 2 ? v[2] : 0; int e;
     if (!strcmp(c, "ayuda") || !strcmp(c, "help")) { col = 1; say(_("Archivos: ls cd pwd cat cp mv rm mkdir touch df discos\nSistema:  ps kill mem info lspci dmesg fecha teclado es|us abrir APP\nRed:      red ping HOST dns HOST wget URL [ARCHIVO] servidor PUERTO\nDiscos:   desbloquear VOLUMEN (permite escribir en un volumen protegido)\nOtros:    echo TXT [> ARCHIVO] tono [HZ] limpiar sonido salir apagar reiniciar\nPruebas:  prueba-fs CARPETA  prueba-lee ARCHIVO\n")); col = 0; }
     else if (!strcmp(c, "ls") || !strcmp(c, "dir")) { path_of(a1 ? a1 : ".", p); cmd_ls(p); }
@@ -103,7 +105,7 @@ static void run(char *ln) {
     else if (!strcmp(c, "salir") || !strcmp(c, "exit")) z_exit(0);
     else if (!strcmp(c, "apagar")) z_poweroff();
     else if (!strcmp(c, "reiniciar")) z_reboot();
-    else { snprintf(p, 256, "/rd/bin/%s", c); zdirent d; if (!z_stat(p, &d)) { e = z_spawn(p, a1 ? a1 : ""); if (e < 0) err(c, e); } else { col = 2; say(_("%s: orden desconocida (prueba con ayuda)\n"), c); col = 0; } }
+    else { snprintf(p, 256, "/rd/bin/%s", c); zdirent d; if (!z_stat(p, &d)) { e = z_spawn(p, n > 2 ? rest : a1 ? a1 : ""); if (e < 0) err(c, e); } else { col = 2; say(_("%s: orden desconocida (prueba con ayuda)\n"), c); col = 0; } }
 }
 static int ps_len;
 static void prompt(void) { col = 1; say("%s", cwd); col = 3; say(" $ "); col = 0; ps_len = cx; }

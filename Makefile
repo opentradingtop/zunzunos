@@ -79,6 +79,14 @@ $(patsubst %,$(B)/rd/%,$(JSAPPS)): EXTRA := $(CBOBJ)
 $(patsubst %,$(B)/rd/%,$(JSAPPS)): $(CBOBJ)
 # Alquimia: el motor esta en user/apps/alquimia/*.c y entra por #include en user/apps/alquimia.c
 $(B)/a/alquimia.o: $(wildcard user/apps/alquimia/*.c) user/lib/zcrypto.h
+# Nectar (programas de Windows): el motor esta en user/apps/nectar/ y entra por #include en user/apps/nectar.c.
+# Se carga en 0x7C000000 (cabecera ZUNAPP02) con su propio arranque y el puente entre 64 y 32 bits (puente.S).
+NXLOBJ := $(filter-out $(B)/u/crt0.o,$(LOBJ))
+$(B)/a/nectar.o: $(wildcard user/apps/nectar/*.c user/apps/nectar/*.h)
+$(B)/a/puente.o: user/apps/nectar/puente.S | $(B)/a
+	$(CC) -target x86_64-unknown-none-elf -c $< -o $@
+$(B)/rd/nectar: $(B)/a/nectar.o $(B)/a/puente.o $(NXLOBJ) user/apps/nectar/nectar.ld | $(B)/rd
+	$(LD) -T user/apps/nectar/nectar.ld --gc-sections --oformat binary -z noexecstack -o $@ $(B)/a/puente.o $(NXLOBJ) $(B)/a/nectar.o
 $(B)/rd/apps: EXTRA := $(WOBJ)
 $(B)/rd/apps: $(WOBJ)
 $(B)/rd/browser: EXTRA := $(WOBJ)

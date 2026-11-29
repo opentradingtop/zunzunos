@@ -170,3 +170,64 @@ void zc_random(u8 *out, int n) {
 #endif
         sha256_end(&c, pool); seeded = 1; }
     while (n > 0) { u8 b[48], o[32]; zcpy(b, pool, 32); u64 t = tsc(); zcpy(b + 32, &t, 8); rcnt++; zcpy(b + 40, &rcnt, 8); zc_hash(256, b, 48, o); b[47] ^= 0x5a; zc_hash(256, b, 48, pool); int k = n < 32 ? n : 32; zcpy(out, o, k); out += k; n -= k; } }
+/* ===================== RSA: generar claves y firmar (emparejar el iPhone y certificado de cliente en TLS) ===================== */
+void zc_seed(const void *d, int n) { u8 t; zc_random(&t, 0); zsha256 c; sha256_init(&c); sha256_up(&c, pool, 32); sha256_up(&c, d, n); sha256_end(&c, pool); }
+static u16 SPR[300]; static int nspr;
+static void small_primes(void) { for (int v = 3; nspr < 300; v += 2) { int ok = 1; for (int i = 0; i < nspr && SPR[i] * SPR[i] <= v; i++) if (v % SPR[i] == 0) { ok = 0; break; } if (ok) SPR[nspr++] = v; } }
+static u32 lmods(const u32 *a, int n, u32 m) { u64 r = 0; for (int i = n - 1; i >= 0; i--) r = ((r << 32) | a[i]) % m; return (u32)r; }
+static int lbit(const u32 *a, int b) { return a[b / 32] >> (b % 32) & 1; }
+static void lmul(u32 *r, const u32 *a, int an, const u32 *b, int bn) { zset(r, 0, (an + bn) * 4); for (int i = 0; i < an; i++) { u64 c = 0; for (int j = 0; j < bn; j++) { c += (u64)a[i] * b[j] + r[i + j]; r[i + j] = (u32)c; c >>= 32; } r[i + bn] = (u32)c; } }
+/* r (mn palabras) = a (an palabras) mod m, bit a bit */
+static void lmod(u32 *r, const u32 *a, int an, const u32 *m, int mn) { u32 t[ML + 1], mm[ML + 1]; zset(t, 0, (mn + 1) * 4); zcpy(mm, m, mn * 4); mm[mn] = 0;
+    for (int b = an * 32 - 1; b >= 0; b--) { u32 cy = lbit(a, b); for (int i = 0; i <= mn; i++) { u32 x = t[i]; t[i] = x << 1 | cy; cy = x >> 31; } if (lcmp(t, mm, mn + 1) >= 0) lsub(t, t, mm, mn + 1); } zcpy(r, t, mn * 4); }
+static u32 powmod_small(u32 b, u32 e, u32 m) { u64 r = 1, x = b % m; while (e) { if (e & 1) r = r * x % m; x = x * x % m; e >>= 1; } return (u32)r; }
+/* Miller-Rabin con 8 bases al azar, tras dividir por los 300 primeros primos; p impar con los dos bits altos puestos */
+static int rsa_prime(const u32 *p, int n) {
+    if (!nspr) small_primes(); for (int i = 0; i < nspr; i++) if (lmods(p, n, SPR[i]) == 0) return 0;
+    zmont *c = (zmont *)__builtin_alloca(sizeof(zmont)); u8 pb[ML * 4], rb[ML * 4]; l2be(pb, n * 4, p, n); mont_init(c, pb, n * 4);
+    u32 t[ML], x[ML], pm1[ML], pm1m[ML]; zcpy(pm1, p, n * 4); pm1[0]--; to_m(c, pm1m, pm1);
+    int s = 1; while (!lbit(pm1, s)) s++;
+    zset(t, 0, n * 4); for (int b = s; b < n * 32; b++) if (lbit(pm1, b)) t[(b - s) / 32] |= 1u << ((b - s) % 32); l2be(rb, n * 4, t, n);
+    for (int k = 0; k < 8; k++) {
+        zc_random(pb, n * 4); be2l(t, n, pb, n * 4); t[n - 1] &= 0x3FFFFFFF; if (t[0] < 2) t[0] |= 2;   /* 2 <= a < p */
+        to_m(c, x, t); mexp(c, x, x, rb, n * 4); if (!lcmp(x, c->one, n) || !lcmp(x, pm1m, n)) continue;
+        int ok = 0; for (int j = 1; j < s && !ok; j++) { mmul(c, x, x, x); if (!lcmp(x, pm1m, n)) ok = 1; else if (!lcmp(x, c->one, n)) return 0; }
+        if (!ok) return 0; }
+    return 1; }
+static void rsa_gen_prime(u32 *p, int n) { u8 b[ML * 4]; for (;;) { zc_random(b, n * 4); be2l(p, n, b, n * 4); p[n - 1] |= 0xC0000000; p[0] |= 1; if (lmods(p, n, 65537) != 1 && rsa_prime(p, n)) return; } }
+static const u8 RSA_E[3] = {1, 0, 1};
+/* s = em^d mod n, comprobado con la clave publica (un fallo de calculo no debe salir firmado) */
+static int rsa_priv(const zrsa *k, const u8 *em, u8 *sig) { u8 chk[512];
+    if (rsa_raw(k->n, k->nl, k->d, k->nl, em, k->nl, sig) < 0) return -1;
+    if (rsa_raw(k->n, k->nl, RSA_E, 3, sig, k->nl, chk) < 0 || zcmp(chk, em, k->nl)) return -1; return k->nl; }
+int rsa_keygen(zrsa *k, int bits) {
+    if (bits < 1024 || bits > 4096 || bits % 64) return -1; int hn = bits / 64, nn = 2 * hn;
+    u32 *P = __builtin_alloca(10 * (ML + 1) * 4), *Q = P + ML + 1, *N = Q + ML + 1, *P1 = N + ML + 1, *Q1 = P1 + ML + 1, *F = Q1 + ML + 1, *T = F + ML + 1, *D = T + ML + 1, *R = D + ML + 1, *X = R + ML + 1;
+    for (;;) {
+        rsa_gen_prime(P, hn); do rsa_gen_prime(Q, hn); while (!lcmp(P, Q, hn));
+        if (lcmp(P, Q, hn) < 0) { zcpy(T, P, hn * 4); zcpy(P, Q, hn * 4); zcpy(Q, T, hn * 4); }
+        lmul(N, P, hn, Q, hn); if (!(N[nn - 1] >> 31)) continue;
+        zcpy(P1, P, hn * 4); P1[0]--; zcpy(Q1, Q, hn * 4); Q1[0]--; lmul(F, P1, hn, Q1, hn);
+        u32 f = lmods(F, nn, 65537); if (!f) continue;
+        u32 kk = (65537 - powmod_small(f, 65535, 65537)) % 65537;             /* kk * phi = -1 (mod e) */
+        u64 c = 1; for (int i = 0; i < nn; i++) { c += (u64)F[i] * kk; T[i] = (u32)c; c >>= 32; } T[nn] = (u32)c;
+        u64 r = T[nn]; for (int i = nn - 1; i >= 0; i--) { r = (r << 32) | T[i]; D[i] = (u32)(r / 65537); r %= 65537; } /* d = (kk*phi + 1) / e */
+        if (r) continue;
+        k->nl = bits / 8; k->pl = bits / 16;
+        l2be(k->n, k->nl, N, nn); l2be(k->d, k->nl, D, nn); l2be(k->p, k->pl, P, hn); l2be(k->q, k->pl, Q, hn);
+        lmod(R, D, nn, P1, hn); l2be(k->dp, k->pl, R, hn); lmod(R, D, nn, Q1, hn); l2be(k->dq, k->pl, R, hn);
+        zmont *cp = (zmont *)__builtin_alloca(sizeof(zmont)); mont_init(cp, k->p, k->pl);                     /* qi = q^(p-2) mod p */
+        u8 eb[256]; zset(X, 0, hn * 4); X[0] = 2; lsub(T, P, X, hn); l2be(eb, k->pl, T, hn); to_m(cp, X, Q); mexp(cp, X, X, eb, k->pl); from_m(cp, X, X); l2be(k->qi, k->pl, X, hn);
+        u8 h[32], s[512]; zc_random(h, 32); if (rsa_sign_pkcs1(k, 256, h, s) < 0 || rsa_verify_pkcs1(k->n, k->nl, RSA_E, 3, s, k->nl, 256, h)) continue;
+        return 0; } }
+int rsa_sign_pkcs1(const zrsa *k, int alg, const u8 *hash, u8 *sig) {
+    const u8 *di = alg == 256 ? DI256 : alg == 384 ? DI384 : DI512; int hl = zc_hlen(alg), tl = 19 + hl, nl = k->nl; if (nl < tl + 11) return -1;
+    u8 em[512]; em[0] = 0; em[1] = 1; zset(em + 2, 0xFF, nl - tl - 3); em[nl - tl - 1] = 0; zcpy(em + nl - tl, di, 19); zcpy(em + nl - hl, hash, hl); return rsa_priv(k, em, sig); }
+/* EMSA-PSS con sal de la longitud del resumen (la que pide TLS 1.3) */
+int rsa_sign_pss(const zrsa *k, int alg, const u8 *hash, u8 *sig) {
+    int hl = zc_hlen(alg), nl = k->nl, bits = 8 * nl; for (u8 t = k->n[0]; !(t & 0x80) && bits; t <<= 1) bits--;
+    int embits = bits - 1, emlen = (embits + 7) / 8, dbl = emlen - hl - 1; if (emlen < 2 * hl + 2) return -1;
+    u8 em[512], salt[64], mp[8 + 128], H[64]; zset(em, 0, nl); zc_random(salt, hl); zset(mp, 0, 8); zcpy(mp + 8, hash, hl); zcpy(mp + 8 + hl, salt, hl); zc_hash(alg, mp, 8 + 2 * hl, H);
+    u8 *E = em + (nl - emlen); E[dbl - hl - 1] = 1; zcpy(E + dbl - hl, salt, hl);
+    for (int off = 0, cnt = 0; off < dbl; cnt++) { u8 b[68], t[64]; zcpy(b, H, hl); b[hl] = cnt >> 24; b[hl + 1] = cnt >> 16; b[hl + 2] = cnt >> 8; b[hl + 3] = cnt; zc_hash(alg, b, hl + 4, t); for (int i = 0; i < hl && off < dbl; i++) E[off++] ^= t[i]; }
+    E[0] &= 0xFF >> (8 * emlen - embits); zcpy(E + dbl, H, hl); E[emlen - 1] = 0xbc; return rsa_priv(k, em, sig); }

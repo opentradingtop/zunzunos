@@ -19,3 +19,9 @@ static inline int usbnet_ctl_kind(int cls, int sub, int prot) {
     if (cls == 2 && sub == 6) return 2;
     return 0;
 }
+/* usbmux del iPhone (interfaz FF/FE/02): el controlador da sus dos canales bulk; el protocolo va en user/lib/zusbmux.c.
+   out e in_start reciben memoria DMA (la de kernel/imux.c), sin copias. */
+static inline int usbnet_is_usbmux(int cls, int sub, int prot) { return cls == 0xFF && sub == 0xFE && prot == 2; }
+typedef struct { void *dev; volatile int *gone; int mps; int (*out)(void *dev, void *dma, u32 n); int (*in_start)(void *dev, void *dma, u32 n); int (*in_poll)(void *dev); } imux_t;
+void imux_attach(const imux_t *u);
+long imux_sys(long op, long ubuf, long n, long ms);

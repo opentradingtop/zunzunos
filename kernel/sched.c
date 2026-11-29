@@ -37,6 +37,15 @@ void schedule(void) {
         tss_set_rsp0(n->kstack_top);
         u64 c = n->proc ? n->proc->cr3 : kernel_cr3;
         if (c != cur_cr3) { write_cr3(c); cur_cr3 = c; }
+#ifndef __arm__
+        /* hilos con bases FS/GS propias (Nectar): se guardan los selectores y se ponen las bases del siguiente */
+        if (p->segs) { __asm__ volatile("mov %%fs, %0" : "=r"(p->fss)); __asm__ volatile("mov %%gs, %0" : "=r"(p->gss)); }
+        if (p->segs || n->segs) {
+            u16 fs = n->segs ? n->fss : 0, gs = n->segs ? n->gss : 0;
+            __asm__ volatile("mov %0, %%fs" : : "r"(fs)); __asm__ volatile("mov %0, %%gs" : : "r"(gs));
+            wrmsr(0xC0000100, n->segs ? n->fsb : 0); wrmsr(0xC0000101, n->segs ? n->gsb : 0);
+        }
+#endif
         cur = n;
         fpu_load(n->fx);
         switch_context(&p->rsp, n->rsp);
@@ -128,12 +137,17 @@ static task_t *user_task(proc_t *p, const char *name, u64 rip, u64 rsp, u64 rdi)
 #endif
     return t;
 }
-typedef struct PACKED { char magic[8]; u64 entry, memsz; } apphdr_t;
+/* cabecera de los programas: ZUNAPP01 se carga en APP_BASE; ZUNAPP02 lleva su propia direccion (Nectar vive en
+   0x7C000000 para dejar libre la parte baja, donde van los .exe de Windows) */
+typedef struct PACKED { char magic[8]; u64 entry, memsz, base; } apphdr_t;
 int proc_spawn(const char *path, const char *args) {
     u64 size; u8 *img = vfs_slurp(path, &size);
     if (!img) return E_NOENT;
     apphdr_t *h = (apphdr_t *)img;
-    if (size < sizeof *h || memcmp(h->magic, "ZUNAPP01", 8) || h->memsz < size || h->memsz > (1UL << 30)) { kfree(img); return E_INVAL; }
+    int v2 = size >= sizeof *h && !memcmp(h->magic, "ZUNAPP02", 8);
+    if (size < 24 || (memcmp(h->magic, "ZUNAPP01", 8) && !v2) || h->memsz < size || h->memsz > (1UL << 30)) { kfree(img); return E_INVAL; }
+    u64 base = v2 ? h->base : APP_BASE;
+    if ((base & (PAGE - 1)) || base < 0x10000 || base + h->memsz > 0x80000000UL || h->entry < base || h->entry >= base + size) { kfree(img); return E_INVAL; }
     int slot = -1;
     for (int i = 0; i < MAXPROC; i++) if (!procs[i]) { slot = i; break; }
     if (slot < 0) { kfree(img); return E_NOMEM; }
@@ -147,13 +161,13 @@ int proc_spawn(const char *path, const char *args) {
         if (!pa) { vm_free_space(p->cr3); kfree(p); kfree(img); return E_NOMEM; }
         u8 *d = P2V(pa); memset(d, 0, PAGE);
         u64 o = i * PAGE; if (o < size) memcpy(d, img + o, MIN(PAGE, size - o));
-        vm_map(p->cr3, APP_BASE + o, pa, PTE_U | PTE_W);
+        vm_map(p->cr3, base + o, pa, PTE_U | PTE_W);
 #ifdef __arm__
         if (o < size) arch_code_sync(d, PAGE);
 #endif
     }
     p->mem_pages = pages;
-    p->brk_base = p->brk = APP_BASE + pages * PAGE + PAGE;
+    p->brk_base = p->brk = base + pages * PAGE + PAGE; p->img_lo = base; p->img_hi = base + pages * PAGE;
     p->stack_hi = STACK_TOP; p->stack_lo = STACK_TOP - STACK_SIZE;
     u64 entry = h->entry; kfree(img);
     task_t *t = user_task(p, p->name, entry, STACK_TOP - 64, 0);
@@ -170,6 +184,8 @@ int thread_create(u64 entry, u64 stack, u64 arg) {
     return t->tid;
 }
 static int live_threads(proc_t *p) { int n = 0; u64 f = irq_save(); task_t *t = head; do { if (t->proc == p && t->state != T_ZOMBIE) n++; t = t->next; } while (t != head); irq_restore(f); return n; }
+/* termina solo el hilo actual (ExitThread de Nectar); si es el ultimo, termina el proceso */
+void thread_exit(int code) { if (!cur->proc || live_threads(cur->proc) <= 1) proc_exit(code); task_exit(); }
 void task_exit(void) { irq_off(); cur->state = T_ZOMBIE; for (;;) { schedule(); cpu_idle(); irq_off(); } }
 void proc_exit(int code) {
     proc_t *p = cur->proc;
@@ -205,7 +221,7 @@ int proc_list(zproc_t *o, int max) {
 int vm_fault(u64 a) {
     if (!cur || !cur->proc || a >= USER_TOP) return 0;
     proc_t *p = cur->proc;
-    if ((a >= p->brk_base && a < p->brk) || (a >= p->stack_lo && a < p->stack_hi)) {
+    if ((a >= p->brk_base && a < p->brk) || (a >= p->stack_lo && a < p->stack_hi) || vm_region(p, a)) {
         u64 pa = pmm_alloc();
         if (!pa) return 0;
         memset(P2V(pa), 0, PAGE);
@@ -214,6 +230,40 @@ int vm_fault(u64 a) {
     }
     return 0;
 }
+/* zonas reservadas (z_vmem): las paginas aparecen a cero la primera vez que se tocan */
+int vm_region(proc_t *p, u64 a) { for (int i = 0; i < p->nvr; i++) if (a >= p->vr[i].lo && a < p->vr[i].hi) return 1; return 0; }
+static int vr_free_ok(proc_t *p, u64 lo, u64 hi) {
+    if (lo < 0x10000 || hi <= lo || hi > CANVAS_BASE) return 0;
+    if (lo < p->img_hi && hi > p->img_lo) return 0;
+    if (lo < p->brk + (16UL << 20) && hi > p->brk_base) return 0;   /* el monton puede crecer 16 MB mas */
+    for (int i = 0; i < p->nvr; i++) if (lo < p->vr[i].hi && hi > p->vr[i].lo) return 0;
+    return 1;
+}
+static void vr_drop_pages(proc_t *p, u64 lo, u64 hi) {
+    for (u64 a = lo; a < hi; a += PAGE) { u64 fl = 0, pa = vm_lookup(p->cr3, a, &fl); if (pa && !(fl & PTE_NOFREE)) { vm_unmap(p->cr3, a); pmm_free(pa); if (p->mem_pages) p->mem_pages--; } }
+}
+/* z_vmem: 0 reservar [a, a+n), 1 liberar la zona que empieza en a, 2 descartar paginas (vuelven a cero), 3 consultar si esta libre */
+long vmem_sys(long op, u64 a, u64 n) {
+    proc_t *p = cur->proc; if (!p) return E_INVAL;
+    u64 lo = a & ~(PAGE - 1), hi = ALIGN(a + n, PAGE);
+    if (op == 0 || op == 3) {
+        u64 f = irq_save(); int ok = vr_free_ok(p, lo, hi);
+        if (op == 3 || !ok) { irq_restore(f); return ok ? 0 : E_EXIST; }
+        if (p->nvr >= NVR) { irq_restore(f); return E_NOMEM; }
+        p->vr[p->nvr].lo = lo; p->vr[p->nvr].hi = hi; p->nvr++; irq_restore(f); return 0;
+    }
+    if (op == 1) {
+        for (int i = 0; i < p->nvr; i++) if (p->vr[i].lo == lo) {
+            u64 h = p->vr[i].hi; u64 f = irq_save(); p->vr[i] = p->vr[--p->nvr]; irq_restore(f); vr_drop_pages(p, lo, h); return 0;
+        }
+        return E_NOENT;
+    }
+    if (op == 2) {
+        for (int i = 0; i < p->nvr; i++) if (lo >= p->vr[i].lo && hi <= p->vr[i].hi) { vr_drop_pages(p, lo, hi); return 0; }
+        return E_NOENT;
+    }
+    return E_INVAL;
+}
 int user_ok(const void *v, u64 n) {
     u64 a = (u64)v; proc_t *p = cur->proc;
     if (!p || a + n < a || a + n > USER_TOP) return 0;
@@ -221,7 +271,7 @@ int user_ok(const void *v, u64 n) {
     for (u64 pg = a & ~(PAGE - 1); pg < a + n; pg += PAGE) {
         u64 fl = 0;
         if (vm_lookup(p->cr3, pg, &fl) && (fl & PTE_U)) continue;
-        if ((pg >= p->brk_base && pg < p->brk) || (pg >= p->stack_lo && pg < p->stack_hi)) continue;
+        if ((pg >= p->brk_base && pg < p->brk) || (pg >= p->stack_lo && pg < p->stack_hi) || vm_region(p, pg)) continue;
         return 0;
     }
     return 1;

@@ -22,6 +22,7 @@ static void set_gate(int n, int dpl) {
 void cpu_init(void) {
     gdt[1] = 0x00AF9A000000FFFF; gdt[2] = 0x00CF92000000FFFF;
     gdt[4] = 0x00CFF2000000FFFF; gdt[5] = 0x00AFFA000000FFFF;
+    gdt[3] = 0x00CFFA000000FFFF;   /* codigo de usuario de 32 bits (selector 0x1B): los .exe de 32 bits de Nectar */
     u64 t = (u64)&tss; u64 l = sizeof tss - 1;
     gdt[6] = (l & 0xFFFF) | (t & 0xFFFFFF) << 16 | 0x89UL << 40 | (t >> 24 & 0xFF) << 56;
     gdt[7] = t >> 32;

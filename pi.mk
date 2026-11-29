@@ -11,7 +11,7 @@ PUCFLAGS := $(ARMT) -mfloat-abi=hard -mfpu=neon-vfpv4 -std=gnu11 -O2 -g0 -Wall -
 	-fno-math-errno -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Iuser/lib
 
 # kernel: lo comun a las dos arquitecturas + kernel/pi
-PKCOMMON := lib kmem sched syscall vfs fat exfat fsro wm input blk sdhci sesion cifrado guardia net usbprn hid usbnet gpu
+PKCOMMON := lib kmem sched syscall vfs fat exfat fsro wm input blk sdhci sesion cifrado guardia net usbprn hid usbnet imux gpu
 PKOBJ := $(P)/k/start.o $(patsubst %,$(P)/k/%.o,$(PKCOMMON)) \
 	$(patsubst kernel/pi/%.c,$(P)/k/pi_%.o,$(wildcard kernel/pi/*.c)) $(P)/k/aeabi.o $(P)/k/aeabi_s.o
 $(P)/k $(P)/u $(P)/a $(P)/rd $(P)/w $(P)/cb:
@@ -64,7 +64,7 @@ $(P)/rd/apps $(P)/rd/browser: $(PWOBJ)
 $(P)/rd/%: $(P)/a/%.o $(PLOBJ) user/lib/app.ld | $(P)/rd
 	$(LD) -T user/lib/app.ld --gc-sections --oformat binary -z noexecstack -o $@ $(PLOBJ) $< $(PEXTRA)
 # navjs y jsconsola usan Colibri, que aun necesita su parte ARM (matematicas x87 y la recogida de basura): fuera por ahora
-PI_SIN := navjs jsconsola
+PI_SIN := navjs jsconsola nectar
 PAPPS := $(filter-out $(patsubst %,$(P)/rd/%,$(PI_SIN)),$(patsubst user/apps/%.c,$(P)/rd/%,$(wildcard user/apps/*.c)))
 
 $(P)/INITRD.BIN: $(PAPPS) $(RES) tools/mkinitrd.py
