@@ -79,6 +79,8 @@ $(patsubst %,$(B)/rd/%,$(JSAPPS)): EXTRA := $(CBOBJ)
 $(patsubst %,$(B)/rd/%,$(JSAPPS)): $(CBOBJ)
 # Alquimia: el motor esta en user/apps/alquimia/*.c y entra por #include en user/apps/alquimia.c
 $(B)/a/alquimia.o: $(wildcard user/apps/alquimia/*.c) user/lib/zcrypto.h
+# Escritorio remoto: user/apps/remoto/*.c entra por #include en user/apps/remoto.c (lo mismo se compila para Linux)
+$(B)/a/remoto.o: $(wildcard user/apps/remoto/*.c user/apps/remoto/*.h) user/lib/zcrypto.h
 # Nectar (programas de Windows): el motor esta en user/apps/nectar/ y entra por #include en user/apps/nectar.c.
 # Se carga en 0x7C000000 (cabecera ZUNAPP02) con su propio arranque y el puente entre 64 y 32 bits (puente.S).
 NXLOBJ := $(filter-out $(B)/u/crt0.o,$(LOBJ))

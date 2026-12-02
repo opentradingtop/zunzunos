@@ -16,6 +16,8 @@ typedef struct win {
     int used, id, x, y, w, h, cw, ch; u32 flags, state; char title[64];
     u32 *px; u64 px_phys, px_pages; task_t *owner; proc_t *proc;
     int sx, sy, sw, sh; u64 close_t; /* cuando se pidio cerrar (para cerrar a la fuerza si no responde) */
+    int nocur;   /* el programa pinta su propio puntero encima (el visor del escritorio remoto) */
+    int rawkb;   /* con el foco, recibe todas las teclas tal cual, tambien Mayus, Ctrl, Alt, Windows y los atajos (el visor) */
 } win_t;
 static win_t wins[MAXW]; static win_t *z[MAXW]; static int nz; static win_t *focus, *grab, *hover, *dragw;
 static int drag_mode, drag_ox, drag_oy, rw, rh, rx, ry, redge, cur_kind; /* 1 mover, 2 redimensionar */
@@ -70,6 +72,7 @@ static void rarrow(int ax, int ay, int k, u32 c, int o) { int dx = k == 1 || k =
 static int no_cursor;
 static void draw_cursor(void) {
     if (no_cursor) return;
+    if (hover && hover->used && hover->nocur && !cur_kind && !grab && !drag_mode) return;
     if (cur_kind) { rarrow(mx, my, cur_kind, 0, 1); rarrow(mx, my, cur_kind, 0xFFFFFF, 0); return; }
     for (int j = 0; j < 17; j++) for (int i = 0; arrow[j][i]; i++) {
         char c = arrow[j][i]; int x = mx + i, y = my + j;
@@ -343,6 +346,10 @@ static void on_key(int u, int down) {
     on_key2(u, down); }
 static void key_repeat(void) { for (int n = 0; rep_u && ticks >= rep_next && n < 3; n++) { on_key2(rep_u, 1); rep_next += MAX(1, HZ / 30); } if (rep_u && ticks >= rep_next) rep_next = ticks + HZ / 30; }
 static void on_key2(int u, int down) {
+    if (focus && focus->rawkb && !lockw() && (lay(focus) == 1 || lay(focus) == 3)) {   /* el visor del escritorio remoto se lo pasa al otro equipo */
+        int b = u == 0xE0 || u == 0xE4 ? M_CTRL : u == 0xE1 || u == 0xE5 ? M_SHIFT : u == 0xE2 ? M_ALT : u == 0xE6 ? M_ALTGR : u == 0xE3 || u == 0xE7 ? M_GUI : 0;
+        if (b) { if (down) mods |= b; else mods &= ~b; }
+        send(focus, down ? EV_KEY : EV_KEYUP, 0, 0, u, down && !b ? key_translate(u, mods) : 0, 0); return; }
     if (down && u == 0x53) { mods ^= M_NUM; kbd_set_leds((mods & M_NUM ? 1 : 0) << 1 | (mods & M_CAPS ? 4 : 0)); return; }
     if (down && u == 0x39) { mods ^= M_CAPS; kbd_set_leds((mods & M_NUM ? 1 : 0) << 1 | (mods & M_CAPS ? 4 : 0)); return; }
     if (!(mods & M_NUM) && u >= 0x59 && u <= 0x63) { if (u == 0x63) u = 0x4C; else { u = kpnav[(u - 0x59 + 1) % 10]; if (!u) return; } }
@@ -389,7 +396,10 @@ static void wm_thread(void *a) {
 void wm_theme_get(ztheme_t *o) { *o = T; }
 void wm_theme_set(const ztheme_t *n) { mutex_lock(&wm); u32 g = T.gen; T = *n; T.title_sc = T.title_sc == 2 ? 2 : 1; T.gen = g + 1; if (ready) { dirty(0, 0, scr_w, scr_h); notify_list(); task_t *seen[MAXW]; int ns = 0; for (int i = 0; i < MAXW; i++) if (wins[i].used) { int f = 0; for (int k = 0; k < ns; k++) if (seen[k] == wins[i].owner) f = 1; if (!f) { seen[ns++] = wins[i].owner; send(&wins[i], EV_THEME, 0, 0, 0, 0, 0); } } } mutex_unlock(&wm); }
 /* captura de pantalla: vuelve a componer todo sin el puntero y copia la imagen */
-int wm_capture(u32 *dst, u64 max) { if ((u64)scr_w * scr_h > max) return E_INVAL; mutex_lock(&wm); no_cursor = 1; dirty(0, 0, scr_w, scr_h); compose(); memcpy(dst, bb, (u64)scr_w * scr_h * 4); no_cursor = 0; dirty(0, 0, scr_w, scr_h); mutex_unlock(&wm); return scr_w << 16 | scr_h; }
+void wm_cursor(i32 *o) { o[0] = mx; o[1] = my; o[2] = cur_kind; }   /* escritorio remoto: donde esta el puntero y que forma tiene */
+int wm_capture(u32 *dst, u64 max) { if ((u64)scr_w * scr_h > max) return E_INVAL; mutex_lock(&wm);
+    /* bb ya tiene la pantalla compuesta: solo se quita el puntero (y se compone lo pendiente), sin redibujar todo */
+    no_cursor = 1; cursor_dirty(); compose(); memcpy(dst, bb, (u64)scr_w * scr_h * 4); no_cursor = 0; cursor_dirty(); compose(); mutex_unlock(&wm); return scr_w << 16 | scr_h; }
 void wm_blank(int on) { int d = on ? 0 : 256; if (d != dim) { dim = d; if (ready) dirty(0, 0, scr_w, scr_h); } }
 void wm_set_dim(int p) { int d = p >= 100 ? 256 : 40 + p * 216 / 100; if (d != dim) { dim = d; if (ready) dirty(0, 0, scr_w, scr_h); } }
 void fb_early_panic(const char *m) {
@@ -507,7 +517,9 @@ int wm_op(int id, int op, i64 a, i64 b) {
     case 2: w->state |= ST_MIN; dirty_win(w); if (focus == w) focus_top(); notify_list(); break;
     case 3: dirty_win(w); w->x = a; w->y = b; dirty_win(w); break;
     case 4: do_max(w); break;
-    case 5: send(w, EV_CLOSE, 0, 0, 0, 0, 0); break;
+    case 5: send(w, EV_CLOSE, (int)a, 0, 0, 0, 0); break;   /* a: 0 cerrar, 1 el equipo se apaga (pregunta si guardar), 2 se apaga y nadie contesta (guarda sin preguntar) */
+    case 6: w->nocur = !!a; cursor_dirty(); break;   /* 1: no pintar el puntero sobre esta ventana (el programa pinta el suyo) */
+    case 7: w->rawkb = !!a; break;   /* 1: todas las teclas tal cual mientras tenga el foco (escritorio remoto) */
 #ifdef ZZ_TACTIL
     case 20: r = osk_on ? (a == 2 ? osk_vis : osk_set(a)) : E_NOSYS; break;   /* teclado en pantalla: a = -1 cambiar, 0 ocultar, 1 mostrar, 2 consultar */
 #endif

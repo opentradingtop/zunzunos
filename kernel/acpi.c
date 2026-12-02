@@ -109,9 +109,11 @@ static void bat_scan(void) {
     kprintf("bateria: %s (EC %x/%x, HB0S %d HIID %d SBRC %d SBFC %d HPAC %d)\n", bat_state ? "controlador ThinkPad" : "no se encontro", ec_cmd, ec_dat, ECF[F_HB0S].bit / 8, ECF[F_HIID].bit / 8, ECF[F_SBRC].bit / 8, ECF[F_SBFC].bit / 8, ECF[F_HPAC].bits ? ECF[F_HPAC].bit : -1); }
 static int ec_field(int f) { ecf_t *e = &ECF[f]; if (!e->bits) return -1; u32 v = 0; int nb = (e->bit % 8 + e->bits + 7) / 8;
     for (int i = 0; i < nb && i < 4; i++) { int b = ec_rd(e->bit / 8 + i); if (b < 0) return -1; v |= (u32)b << (8 * i); } v >>= e->bit % 8; if (e->bits < 32) v &= (1u << e->bits) - 1; return (int)v; }
+static int sim = -1, sim_ac, sim_lo, sim_hi = 100;   /* bateria simulada para las pruebas en QEMU (llamada 121, operacion 2) */
 /* o[0] hay bateria, o[1] porcentaje, o[2] cargando, o[3] con cargador, o[4] descargando. Devuelve 0 o error */
 int acpi_battery(int *o) {
     static u64 last; static int cache[5], ok;
+    if (sim >= 0) { o[0] = 1; o[1] = sim; o[3] = sim_ac; o[2] = sim_ac && sim < sim_hi; o[4] = !sim_ac; return 0; }
     if (bat_state < 0) bat_scan(); if (bat_state != 1) return E_NOENT;
     if (ok && ticks - last < 5 * HZ) { memcpy(o, cache, sizeof cache); return 0; }
     u64 f = irq_save(); int st = ec_field(F_HB0S), at = ECF[F_HB0A].bits ? ec_field(F_HB0A) : 1, ac = ECF[F_HPAC].bits ? ec_field(F_HPAC) : -1, rc = -1, fc = -1;
@@ -122,3 +124,69 @@ int acpi_battery(int *o) {
     cache[3] = ac >= 0 ? ac : !cache[4]; last = ticks; ok = 1;
     static int lp = -1; if (cache[1] / 10 != lp) { lp = cache[1] / 10; kprintf("bateria: %d%% %s\n", cache[1], cache[2] ? "cargando" : cache[4] ? "descargando" : cache[3] ? "con cargador" : ""); }
     memcpy(o, cache, sizeof cache); return 0; }
+
+/* ===== Limite de carga (proteger la bateria) =====
+   El controlador H8 de los ThinkPad guarda dos umbrales: por debajo del de inicio empieza a cargar y al llegar al de
+   parada deja de cargar. Los aplica el propio controlador, asi que se respetan tambien con el equipo apagado (hasta que
+   se quita la bateria). En el X220 estan en el EC: el bit 2 del registro 0x03 elige cual se lee o escribe (0 inicio,
+   1 parada) y el registro 0x24 lleva el porcentaje en los bits 0-6, con el bit 7 puesto al escribir (0 = el de fabrica; la parada de fabrica es el 100 %, y para
+   "maxima autonomia" se vuelve a escribir 0, que es lo que el X220 trae de serie).
+   Asi lo describe coreboot para este controlador (ticket 38, comprobado en un X220). Otros modelos lo tienen en otro
+   sitio o no lo tienen: solo se toca en los modelos comprobados, que se reconocen por el DSDT (LENOVO TP-8D, la BIOS
+   8DET del X220) o por la tabla SMBIOS (version "ThinkPad X220"). */
+#define EC_THR_SEL 0x03
+#define EC_THR_VAL 0x24
+static int thr_state = -1;   /* -1 sin mirar, 0 este equipo no deja, 1 si */
+static char bat_model[48];
+static int smb_str(u8 *t, u8 *end, int idx, char *o, int cap) {   /* cadena numero idx (desde 1) tras la parte fija */
+    u8 *p = t + t[1]; o[0] = 0; if (!idx) return -1;
+    for (int k = 1; p < end && *p; k++) { int n = 0; while (p + n < end && p[n]) n++; if (k == idx) { int m = MIN(n, cap - 1); memcpy(o, p, m); o[m] = 0; while (m && o[m - 1] == ' ') o[--m] = 0; return 0; } p += n + 1; }
+    return -1; }
+/* SMBIOS: el punto de entrada (_SM_ o _SM3_) esta en 0xF0000-0xFFFFF con BIOS y casi siempre tambien con UEFI */
+static void smbios_model(char *o, int cap) {
+    o[0] = 0; u64 tab = 0; u32 len = 0;
+    for (u64 a = 0xF0000; a < 0x100000 && !tab; a += 16) { u8 *e = P2V(a);
+        if (!memcmp(e, "_SM3_", 5) && e[6] >= 24 && e[6] <= 32) { u8 sum = 0; for (int i = 0; i < e[6]; i++) sum += e[i]; if (!sum) { tab = *(u64 *)(e + 16); len = *(u32 *)(e + 12); } }
+        else if (!memcmp(e, "_SM_", 4) && e[5] >= 31 && e[5] <= 32 && !memcmp(e + 16, "_DMI_", 5)) { u8 sum = 0; for (int i = 0; i < e[5]; i++) sum += e[i]; if (!sum) { tab = *(u32 *)(e + 24); len = *(u16 *)(e + 22); } } }
+    if (!tab || !len || len > (1u << 20)) return;
+    u8 *t = ioremap(tab, len), *end = t + len; char man[24] = "", ver[48] = "";
+    while (t + 4 <= end && t[1] >= 4) { u8 *nx = t + t[1]; while (nx + 1 < end && (nx[0] || nx[1])) nx++; nx += 2;
+        if (t[0] == 1 && t[1] >= 8) { smb_str(t, end, t[4], man, 24); smb_str(t, end, t[6], ver, 48); break; }
+        if (t[0] == 127) break; t = nx; }
+    if (ver[0]) snprintf(o, cap, "%s%s%s", strncmp(ver, "ThinkPad", 8) && man[0] ? man : "", strncmp(ver, "ThinkPad", 8) && man[0] ? " " : "", ver); }
+static int has_sub(const char *h, const char *n) { int l = strlen(n); for (; *h; h++) if (!strncmp(h, n, l)) return 1; return 0; }
+static void thr_scan(void) {
+    thr_state = 0; if (bat_state < 0) bat_scan(); char oem[7] = "", tid[9] = "";
+    if (dsdt_p && dsdt_len >= 36) { memcpy(oem, dsdt_p + 10, 6); memcpy(tid, dsdt_p + 16, 8); for (int i = 7; i >= 0 && (tid[i] == ' ' || !tid[i]); i--) tid[i] = 0; for (int i = 5; i >= 0 && (oem[i] == ' ' || !oem[i]); i--) oem[i] = 0; }
+    smbios_model(bat_model, sizeof bat_model);
+    int x220 = (!memcmp(oem, "LENOVO", 6) && !memcmp(tid, "TP-8D", 5)) || has_sub(bat_model, "X220");
+    if (!bat_model[0] && oem[0]) snprintf(bat_model, sizeof bat_model, "%s %s", oem, tid);
+    if (bat_state == 1 && x220) { u64 f = irq_save(); int r = ec_rd(EC_THR_SEL); irq_restore(f); thr_state = r >= 0; }
+    kprintf("bateria: modelo \"%s\" (DSDT %s %s): limite de carga %s\n", bat_model, oem, tid, thr_state ? "por el controlador" : "no disponible"); }
+static int thr_get(int which) {   /* 0 inicio, 1 parada; -1 si el EC no contesta */
+    int r = ec_rd(EC_THR_SEL); if (r < 0 || ec_wr(EC_THR_SEL, which ? r | 4 : r & ~4)) return -1; udelay(1000); int v = ec_rd(EC_THR_VAL); return v < 0 ? -1 : which && !(v & 0x7F) ? 100 : v & 0x7F; }   /* parada 0 = la de fabrica: hasta el 100 % */
+static int thr_set(int which, int pct) {
+    int r = ec_rd(EC_THR_SEL); if (r < 0 || ec_wr(EC_THR_SEL, which ? r | 4 : r & ~4)) return -1; udelay(1000); if (which && pct >= 100) pct = 0; return ec_wr(EC_THR_VAL, (pct & 0x7F) | 0x80); }   /* 100 % = volver a la de fabrica */
+/* llamada 121. op 0: estado = 1 hay bateria, 2 se puede limitar la carga, 4 simulada; bits 8-15 umbral de inicio y
+   16-23 de parada (255 si no se sabe). op 1: umbrales a (inicio) y b (parada), 0-100. op 2: simular la bateria
+   (a = porcentaje o -1 para dejarlo, b = cargador). op 3: nombre del modelo en a (48 bytes) */
+long acpi_bat_ctl(int op, long a, long b) {
+    if (thr_state < 0) thr_scan();
+    if (op == 0) {
+        if (sim >= 0) return 1 | 2 | 4 | sim_lo << 8 | sim_hi << 16;
+        int st = (bat_state == 1) | (thr_state == 1) << 1, lo = 255, hi = 255;
+        if (thr_state == 1) { u64 f = irq_save(); lo = thr_get(0); hi = thr_get(1); irq_restore(f); if (lo < 0) lo = 255; if (hi < 0) hi = 255; }
+        return st | lo << 8 | hi << 16; }
+    if (op == 1) {
+        if (a < 0 || a > 100 || b < 1 || b > 100 || (a && a >= b)) return E_INVAL;
+        if (sim >= 0) { sim_lo = a; sim_hi = b; kprintf("bateria: limite de carga %ld-%ld %% (simulado)\n", a, b); return 0; }
+        if (thr_state != 1) return E_NOSYS;
+        u64 f = irq_save(); int lo = thr_get(0), hi = thr_get(1), e = 0;
+        if (lo != a) e |= thr_set(0, a); if (hi != b) e |= thr_set(1, b); int lo2 = thr_get(0), hi2 = thr_get(1); irq_restore(f);
+        int ok = !e && lo2 == a && hi2 == b;
+        kprintf("bateria: limite de carga %ld-%ld %% (antes %d-%d, ahora %d-%d)%s\n", a, b, lo, hi, lo2, hi2, ok ? " comprobado" : " NO SE APLICO: el controlador no lo acepta");
+        if (!ok) thr_state = 0;   /* no decir que se puede limitar si no se ha podido */
+        return ok ? 0 : E_IO; }
+    if (op == 2) { sim = a < 0 ? -1 : MIN(a, 100); sim_ac = !!b; if (a >= 0) kprintf("bateria: simulada %ld %% %s\n", a, b ? "con cargador" : "sin cargador"); return 0; }
+    if (op == 3) { strncpy0((char *)a, bat_model, 48); return 0; }
+    return E_INVAL; }

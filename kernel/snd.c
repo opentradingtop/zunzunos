@@ -10,9 +10,13 @@ static int ac_rcur(void); static void ac_rkick(void);
 static u8 *rdma, *rring; static volatile u32 rrh, rrl; static int rec_on, rlast, rec_ok, rgain = 80; static int (*rcur)(void); static void (*rrun)(int);
 #define RRING (1 << 19)
 static int (*cur_period)(void); static void (*kick)(int); static int last_fill;
+/* escritorio remoto: copia de lo que suena (antes del volumen) para mandarlo al otro equipo */
+#define MRING (1 << 18)
+static u8 *mring; static volatile u32 mh, ml; static volatile int mon_on;
 static void fill(int p) {
     u8 *d = dma + p * PERIOD; u64 f = irq_save(); u32 n = MIN(rl, (u32)PERIOD); irq_restore(f);
     for (u32 i = 0; i < n; i++) d[i] = ring[(rh + i) % RINGSZ];
+    if (mon_on && n) { f = irq_save(); for (u32 i = 0; i < n && ml < MRING; i++) { mring[(mh + ml) % MRING] = d[i]; ml++; } irq_restore(f); }
     if (n < PERIOD) memset(d + n, 0, PERIOD - n);
     i16 *s = (i16 *)d; for (u32 i = 0; i < n / 2; i++) s[i] = s[i] * vol / 100;
     dma_sync(d, PERIOD); f = irq_save(); rh = (rh + n) % RINGSZ; rl -= n; irq_restore(f);
@@ -43,6 +47,8 @@ int snd_space(void) { return ring ? RINGSZ - rl : 0; }
 int rec_start(void) { if (!rec_ok) return E_NOSYS; if (rec_on) return 0; if (!rring) rring = kmalloc(RRING); rrh = rrl = 0; rrun(1); rlast = rcur(); rec_on = 1; return 0; }
 void rec_stop(void) { if (rec_on) { rec_on = 0; rrun(0); } }
 i64 rec_read(void *b, u64 n) { if (!rec_on && !rrl) return 0; u8 *p = b; u64 f = irq_save(); u32 c = MIN(n, (u64)rrl); irq_restore(f); for (u32 i = 0; i < c; i++) p[i] = rring[(rrh + i) % RRING]; f = irq_save(); rrh = (rrh + c) % RRING; rrl -= c; irq_restore(f); return c; }
+int snd_monitor(int on) { if (!ring) return E_NOSYS; if (on && !mring) { mring = kmalloc(MRING); if (!mring) return E_NOMEM; } u64 f = irq_save(); mh = ml = 0; mon_on = on && mring; irq_restore(f); return 0; }
+i64 snd_monitor_read(void *b, u64 n) { if (!mring) return 0; u8 *p = b; u64 f = irq_save(); u32 c = MIN(n, (u64)ml); irq_restore(f); for (u32 i = 0; i < c; i++) p[i] = mring[(mh + i) % MRING]; f = irq_save(); mh = (mh + c) % MRING; ml -= c; irq_restore(f); return c; }
 void rec_gain(int g) { rgain = MAX(0, MIN(g, 100)); }
 static void common_start(void) { ring = kmalloc(RINGSZ); last_fill = NP - 1; for (int i = 0; i < NP; i++) memset(dma + i * PERIOD, 0, PERIOD); kprintf("sonido: %s\n", nm); kthread("sonido", snd_thread, 0); }
 

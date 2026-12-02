@@ -40,7 +40,7 @@ const zapp z_apps[] = {
     {"Correo","correo",0x1D4ED8,"@>",2},{"LUMEN","lumen",0x7C3AED,"IA",2},{"Red local","redlocal",0x0E7490,"<>",2},
     {"Grabar pantalla","pantalla",0xDC2626,"(*)",3},{"Vídeos","video",0x7C3AED,"|>|",3},
     {"Navegador JS","navjs",0xCA8A04,"JS",2},{"Consola JavaScript","jsconsola",0x854D0E,"{}",2},
-    {"Nube","nube",0x0369A1,"(c)",2},{"Radio","radio",0xB91C1C,"((o))",3},
+    {"Nube","nube",0x0369A1,"(c)",2},{"Escritorio remoto","remoto",0x0E7490,"[>]",2},{"Radio","radio",0xB91C1C,"((o))",3},
     {"Alquimia","alquimia",0xEA580C,"Au",5},
 #ifndef __arm__
     {"Néctar","nectar",0xD97706,"N>",5},

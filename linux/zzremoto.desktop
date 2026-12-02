@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ZunzúnOS Remote Desktop
+Name[es]=Escritorio remoto de ZunzúnOS
+GenericName=Remote desktop
+GenericName[es]=Escritorio remoto
+Comment=See and control another computer (ZunzúnOS or Linux): keyboard, mouse, clipboard, files and sound
+Comment[es]=Ver y controlar otro equipo (ZunzúnOS o Linux): teclado, ratón, portapapeles, archivos y sonido
+Exec=zzremoto
+Icon=zzremoto
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;control;remoto;escritorio;

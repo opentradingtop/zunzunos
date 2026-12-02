@@ -7,7 +7,8 @@
 #define PINF "/sys/ZUNZUN/SESION.TXT"
 #define HOME "/rd/tmp/invitado"
 static int mode; /* 0 sin sesion, 1 administrador, 2 invitado */
-static int fails; static u64 wait_until;
+static int fails, fails_c, apagar; static u64 wait_until;
+#define SESS_APAGAR (-200)   /* igual que en user/lib/z.h */
 static char *sstr(const char *h, const char *n) { int l = strlen(n); for (; *h; h++) if (!strncmp(h, n, l)) return (char *)h; return 0; }
 #define strcpy(d, s) strncpy0(d, s, 256)
 /* ---------- SHA-256 (igual que user/lib/zcrypto.c) ---------- */
@@ -36,12 +37,16 @@ static int pin_save(const char *pin) {
     pin_hash(salt, pin, h); char line[128] = "pin="; hex(salt, 16, line + 4); line[36] = ':'; hex(h, 32, line + 37); line[101] = '\n'; line[102] = 0;
     vfs_mkdir("/sys/ZUNZUN"); return write_file(PINF, line, strlen(line));
 }
-/* comprueba el PIN; con varios fallos seguidos hay que esperar (30 s, 60 s...) */
-static int pin_check(const char *pin) {
+/* comprueba el PIN. Al entrar y al desbloquear (corta = 1), 3 fallos seguidos apagan el equipo: desde ese momento el
+   nucleo no admite mas intentos y el escritorio lo apaga. Quien quiera probar otros PIN tiene que volver a arrancar.
+   Al cambiar el PIN (corta = 0, con la sesion abierta) se espera como antes: 30 s, 60 s... tras 5 fallos */
+static int pin_check(const char *pin, int corta) {
+    if (apagar) return SESS_APAGAR;
     if (ticks < wait_until) return (int)((wait_until - ticks) * 1000 / HZ / 1000) + 1;
     u8 s[16], h[32], g[32]; if (pin_load(s, h)) return 0; if (!pin || !pin_ok_fmt(pin)) return E_ACCES;
     pin_hash(s, pin, g); int d = 0; for (int i = 0; i < 32; i++) d |= g[i] ^ h[i];
-    if (!d) { fails = 0; return 0; }
+    if (!d) { fails = fails_c = 0; return 0; }
+    if (corta && ++fails_c >= 3) { apagar = 1; kprintf("sesion: 3 PIN incorrectos, se apaga el equipo\n"); return SESS_APAGAR; }
     if (++fails >= 5) { wait_until = ticks + (u64)HZ * 30 * (1u << MIN(fails - 5, 5)); kprintf("sesion: demasiados intentos, espera\n"); }
     return E_ACCES;
 }
@@ -91,10 +96,11 @@ static void kill_apps(void) { zproc_t l[64]; int n = proc_list(l, 64); for (int 
 long sess_syscall(u64 op, const char *b, const char *c) {
     if (op == 0) return mode | (sess_has_pin() ? 8 : 0) | (has_sys() ? 16 : 0);
     if (cur->proc->pid != 1) return E_ACCES;
-    if (op == 1) { int r = pin_check(b); if (r) return r; mode = 1; kprintf("sesion: administrador\n"); return 0; }
+    if (op == 1) { int r = pin_check(b, 1); if (r) return r; mode = 1; kprintf("sesion: administrador\n"); return 0; }
     if (op == 2) { if (mode == 1) kill_apps(); guest_home(); mode = 2; kprintf("sesion: invitado\n"); return 0; }
     if (op == 3) { kill_apps(); if (mode == 2) rm_tree(HOME); kprintf("sesion: cerrada (%s)\n", mode == 2 ? "invitado" : "administrador"); mode = 0; return 0; }
-    if (op == 4) { if (mode != 1) return E_ACCES; if (!c || !pin_ok_fmt(c)) return E_INVAL; if (sess_has_pin()) { int r = pin_check(b); if (r) return r; } int e = pin_save(c); kprintf("sesion: PIN guardado (%d)\n", e); return e; }
-    if (op == 5) return mode ? pin_check(b) : E_ACCES; /* desbloquear la pantalla sin cambiar de sesion */
+    if (op == 4) { if (mode != 1) return E_ACCES; if (!c || !pin_ok_fmt(c)) return E_INVAL; if (sess_has_pin()) { int r = pin_check(b, 0); if (r) return r; } int e = pin_save(c); kprintf("sesion: PIN guardado (%d)\n", e); return e; }
+    if (op == 5) return mode ? pin_check(b, 1) : E_ACCES; /* desbloquear la pantalla sin cambiar de sesion */
+    if (op == 6) return mode == 1 ? pin_check(b, 0) : E_ACCES; /* PIN actual antes de cambiarlo */
     return E_INVAL;
 }

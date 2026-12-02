@@ -20,6 +20,7 @@ int z_event0(zevent *e, long ms) {
         return 1;
     }
 }
+#ifndef Z_LINUX   /* en Linux: los de la libc */
 void z_start(void) { SC1(102, &TH); SC1(11, g_args); z_exit(main(g_args)); }
 
 extern void z_thread_entry(void);
@@ -30,6 +31,11 @@ int z_thread(void (*fn)(void *), void *arg, int stack) {
     a[0] = (u64)fn; a[1] = (u64)arg;
     return sc5(10, (long)z_thread_entry, (long)t, (long)a, 0, 0);
 }
+#else
+int zl_thread(void (*fn)(void *), void *arg); int z_thread(void (*fn)(void *), void *arg, int stack) { return zl_thread(fn, arg); }
+#endif
+
+#ifndef Z_LINUX   /* en Linux: los de la libc */
 #ifndef __arm__   /* en ARM estan en user/lib/arm/mates.c */
 void *memcpy(void *d, const void *s, size_t n) { void *r = d; __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); return r; }
 void *memset(void *d, int v, size_t n) { void *r = d; __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(v) : "memory"); return r; }
@@ -47,7 +53,10 @@ int isalpha(int c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }
 int strcasecmp(const char *a, const char *b) { while (*a && tolower((u8)*a) == tolower((u8)*b)) a++, b++; return tolower((u8)*a) - tolower((u8)*b); }
 char *strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++)); return r; }
 char *strcat(char *d, const char *s) { strcpy(d + strlen(d), s); return d; }
+#endif
+
 char *strncpy0(char *d, const char *s, size_t n) { size_t i = 0; if (!n) return d; for (; i + 1 < n && s[i]; i++) d[i] = s[i]; d[i] = 0; return d; }
+#ifndef Z_LINUX   /* en Linux: los de la libc */
 char *strchr(const char *s, int c) { for (;; s++) { if (*s == (char)c) return (char *)s; if (!*s) return 0; } }
 char *strrchr(const char *s, int c) { char *r = 0; for (;; s++) { if (*s == (char)c) r = (char *)s; if (!*s) return r; } }
 char *strstr(const char *h, const char *n) { size_t l = strlen(n); for (; *h; h++) if (!strncmp(h, n, l)) return (char *)h; return l ? 0 : (char *)h; }
@@ -59,6 +68,8 @@ double atof(const char *s) {
     if (*s == '.' || *s == ',') { s++; while (isdigit(*s)) { v += (*s++ - '0') * f; f /= 10; } }
     return g ? -v : v;
 }
+#endif
+
 static u64 rs = 0x9E3779B97F4A7C15ULL;
 u32 rnd(void) { if (rs == 0x9E3779B97F4A7C15ULL) rs ^= z_cycles(); rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs >> 16; }
 int utf8_next(const char **ps) {
@@ -72,6 +83,7 @@ int utf8_put(u32 c, char *o) {
     if (c < 0x80) { o[0] = c; return 1; } if (c < 0x800) { o[0] = 0xC0 | c >> 6; o[1] = 0x80 | (c & 63); return 2; }
     o[0] = 0xE0 | c >> 12; o[1] = 0x80 | ((c >> 6) & 63); o[2] = 0x80 | (c & 63); return 3;
 }
+#ifndef Z_LINUX   /* en Linux: los de la libc */
 /* malloc: lista libre con cabecera de 16 bytes */
 typedef struct blk { size_t size; struct blk *next; } blk;
 static blk *fl;
@@ -148,6 +160,7 @@ int vsnprintf(char *out, size_t max, const char *f, va_list ap) {
     return n;
 }
 int snprintf(char *o, size_t m, const char *f, ...) { va_list a; va_start(a, f); int r = vsnprintf(o, m, f, a); va_end(a); return r; }
+#endif
 
 void *z_readfile(const char *p, long *size) {
     int f = z_open(p, O_READ); if (f < 0) return 0;
@@ -187,8 +200,8 @@ int z_parse_ip(const char *s, u32 *ip) {
 }
 void z_fmt_ip(u32 ip, char *o) { snprintf(o, 16, "%u.%u.%u.%u", ip & 255, ip >> 8 & 255, ip >> 16 & 255, ip >> 24); }
 
-#ifndef __arm__
-/* matematicas con x87 */
+#if !defined(__arm__) && !defined(Z_LINUX)
+/* matematicas con x87 (en Linux, las de libm en linux/zlinux.c) */
 double z_sqrt(double x) { __asm__("fsqrt" : "+t"(x)); return x; }
 double z_sin(double x) { __asm__("fsin" : "+t"(x)); return x; }
 double z_cos(double x) { __asm__("fcos" : "+t"(x)); return x; }
@@ -200,4 +213,6 @@ double z_pow(double a, double b) { if (a == 0) return b == 0 ? 1 : 0; if (a < 0)
 double z_floor(double x) { long i = (long)x; double d = i; return d > x ? d - 1 : d; }
 #endif
 double z_fabs(double x) { return x < 0 ? -x : x; }
+#ifndef Z_LINUX
 int strncasecmp(const char *a, const char *b, size_t n) { for (; n; n--, a++, b++) { int x = tolower((u8)*a), y = tolower((u8)*b); if (x != y) return x - y; if (!x) break; } return 0; }
+#endif

@@ -162,7 +162,7 @@ void pci_enable(const pci_t *, int mem, int io, int master); u64 pci_bar(const p
 u16 pci_read16(const pci_t *, int); void pci_write16(const pci_t *, int, u16);
 
 /* --- acpi --- */
-void acpi_init(void); void acpi_poweroff(void); void acpi_reboot(void); int acpi_battery(int *o);
+void acpi_init(void); void acpi_poweroff(void); void acpi_reboot(void); int acpi_battery(int *o); long acpi_bat_ctl(int op, long a, long b);
 
 /* --- bloques --- */
 typedef struct blkdev {

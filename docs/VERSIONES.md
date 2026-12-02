@@ -3,6 +3,83 @@
 La cifra está en `user/lib/version.h` y sube con cada actualización que se graba en la memoria USB o se publica.
 Se ve en Acerca de y en la primera línea del registro de arranque (y por tanto en `DIAGNOST.TXT`).
 
+## 2.15 — 01/12/2026
+
+Escritorio remoto, más fácil de poner en marcha:
+- La ventana muestra la **dirección local** de este equipo debajo de su número, y la lista «En la red local» la de
+  cada equipo encontrado: se puede conectar escribiendo la dirección, sin depender de la búsqueda.
+- **Mensajes claros** al fallar: si nadie contesta con ese número en la red local (qué comprobar: la casilla, el número,
+  el cortafuegos con `sudo ufw allow 7143`), si contesta pero tiene el puerto cerrado, si el relé no contesta, no se
+  encuentra, no acepta la clave o el equipo no espera en él, si es el número de este mismo equipo, o si una dirección
+  pública no responde (reenvío del puerto 7143 y que desde dentro de la casa hay que usar la local).
+- **Ventana del relé** (botón «Relé…»): explica qué es (un punto de encuentro que tiene que estar en marcha en una
+  máquina a la que lleguen los dos equipos; no es la IP del otro equipo ni la del router), con **Probar** (dice si
+  contesta y con qué IP pública ve a este equipo), Guardar y Quitar el relé; avisa si se escribe un número de equipo.
+  La ventana principal dice además por qué el relé no funciona (no contesta, no se encuentra, clave).
+- Debian: el relé viene en el paquete como **`zzremoto-rele`**, con el servicio de systemd `zzremoto-rele`
+  (`sudo systemctl enable --now zzremoto-rele`); la dirección que se muestra es la de la tarjeta por la que sale a la
+  red (no la de Docker u otras virtuales).
+
+## 2.14 — 01/12/2026
+
+- **Escritorio remoto** (menú Internet; `docs/REMOTO.md`): ver y controlar otro equipo, **ZunzúnOS o Linux** (Debian con
+  escritorio X11), por la red local o por Internet:
+  - número de 9 cifras (huella de la clave del equipo) y **contraseña de un solo uso** que cambia tras cada sesión, o
+    contraseña fija, o **Pedir permiso** (Aceptar/Rechazar en el otro equipo); el equipo controlado muestra siempre
+    «Controlado por …» con **Desconectar**;
+  - pantalla por mosaicos (liso, paleta, color sin pérdida o JPEG con repaso sin pérdida), en ventana ajustada o a
+    **pantalla completa**; puntero propio; calidad máxima, equilibrada o rápida;
+  - **todo el teclado** (también Mayús, Ctrl, Alt, Windows y los atajos) y el ratón;
+  - **portapapeles en los dos sentidos**: texto, imágenes y **archivos y carpetas** (Archivos de ZunzúnOS y los
+    gestores de archivos de Linux); **sonido** del otro equipo (MP3 de 128 kbps); **Enviar archivos…** a
+    Documentos/Recibidos;
+  - cifrado de extremo a extremo con **Noise XX** (X25519, AES-256-GCM, SHA-256); la contraseña nunca viaja (PBKDF2 +
+    HMAC ligado a la sesión); bloqueo tras 5 fallos; aviso si la clave de un equipo conocido cambia;
+  - en la red local los equipos se encuentran solos (UDP 7143); por Internet, dirección directa (TCP 7143) o el **relé**
+    de Red local (`tools/zred-rele.py`), que no ve nada de lo que pasa.
+- **Versión para Debian**: `zzremoto` es el mismo programa compilado con la capa `linux/zlinux.c` (Xlib, XShm, XTest,
+  XFixes y PulseAudio); paquete `.deb` con `linux/paquete.sh` (amd64 y arm64), entrada en el menú de aplicaciones y
+  arranque automático del servicio.
+- Núcleo: llamada 122 `z_remote` (puntero, inyectar teclas y ratón, copia de lo que suena, contador de cambios del
+  portapapeles); `zw_op` 6 (la ventana pinta su propio puntero) y 7 (todas las teclas tal cual a la ventana con el
+  foco); la captura de pantalla ya no recompone la pantalla entera, solo la zona del puntero.
+- Batería: al pasar a «máxima autonomía» se vuelve a poner en el X220 la parada de fábrica (0, que es el 100 %), que es
+  la que el controlador traía (`DIAGNOST.TXT` del X220: «antes 0-0»).
+- Pruebas: `tools/pruebas/remoto` (Mac), `tools/remoto_test.py` (dos ZunzúnOS en QEMU), `tools/remoto_linux_test.py`
+  (dos Debian en Docker, también relé, contraseña equivocada y permiso) y `tools/remoto_cruzada_test.py` (ZunzúnOS ↔
+  Debian en los dos sentidos).
+
+## 2.13 — 01/12/2026
+
+- **Pantalla de inicio**: desde el primer momento, el idioma (**Español / English**, arriba a la izquierda) y un botón
+  **Apagar** (arriba a la derecha); en la pantalla de 3,5" de la Raspberry Pi van abajo. Con el teclado, Tab recorre
+  Administrador, Invitado, idioma y Apagar. El idioma elegido ahí es el del sistema.
+- **Tres PIN incorrectos seguidos apagan el equipo** (no lo bloquean), al entrar y al desbloquear. Tras el primer fallo
+  avisa «Quedan 2 intentos» y tras el segundo «Al siguiente fallo se apaga». Desde el tercero el núcleo ya no admite más
+  intentos (llamada 109 → `SESS_APAGAR`); para probar otro PIN hay que volver a arrancar. Al cambiar el PIN con la sesión
+  abierta se mantiene la espera de antes (operación 6).
+- **Proteger la batería** (Configuración → Batería; activado de serie):
+  - carga hasta el **80 %** y, con el cargador enchufado, no pasa de ahí (vuelve a cargar por debajo del 75 %);
+  - sin cargador se usa hasta el **20 %**: aviso «Batería al 20 %» con cuenta atrás de 60 s, «Guardar y apagar ahora» o
+    «Seguir sin proteger la batería». Después se pide a cada programa que se cierre (`EV_CLOSE` con `CLOSE_APAGAR`):
+    Editor, Hoja y Presentar preguntan «¿Guardar los cambios?» y Escritor guarda solo; cuando no queda ninguno (o tras
+    2 minutos) se apaga. Con la pantalla bloqueada guardan sin preguntar (`CLOSE_APAGAR_YA`; si el documento no tenía
+    nombre, «Guardado al apagar» en Documentos). En la pantalla de inicio se apaga al acabar la cuenta atrás;
+  - al enchufar el cargador se cancela; con el cargador enchufado nunca se apaga por la batería;
+  - **máxima autonomía** (protección desactivada): carga al 100 % y se usa hasta el final; al 1 % pide guardar y apaga
+    (cuenta atrás de 30 s). Se cambia en cualquier momento.
+  - El límite de carga lo aplica el **controlador del ThinkPad X220** (EC: bit 2 del registro 0x03 elige el umbral de
+    inicio o el de parada, el registro 0x24 lleva el porcentaje con el bit 7; documentado por coreboot), así que se
+    respeta también con el equipo apagado. Solo se toca en el X220, reconocido por el DSDT (`LENOVO TP-8D`) o por la
+    SMBIOS (`ThinkPad X220`), y se comprueba leyendo los umbrales de vuelta. En otros equipos Configuración dice que no
+    se puede limitar la carga; el apagado al 20 % funciona igual.
+- Núcleo: llamada 121 `z_bat_ctl` (estado y umbrales, fijarlos —solo el escritorio—, batería simulada y modelo); lectura
+  de la SMBIOS; `DIAGNOST.TXT` incluye `bateria: modelo ...` y `bateria: limite de carga 75-80 % (...) comprobado`.
+- Pruebas: `tools/bateria_test.py` (batería simulada con `/sys/ZUNZUN/BATERIA-SIMULADA.TXT`, cuatro arranques: guardar y
+  apagar con el Editor, cargador y cambio de modo, seguir sin proteger, pantalla de inicio), `tools/sesion_test.py` con
+  los tres PIN y el idioma y el apagado en la pantalla de inicio, y `tools/pruebas/bateria` con los umbrales del EC y la
+  detección del modelo.
+
 ## 2.12 — 29/11/2026
 
 - **iPhone: con la 2.11 ya empareja, abre la sesión (TLS 1.2) y recibe dirección por DHCP, pero no pasaba nada más.**

@@ -3,7 +3,7 @@
 #define PATHW(var, uptr, w) char var[256]; if (user_str((const char *)(uptr), var, 256) < 0) return E_INVAL; { int pe_ = sess_path(var, (w)); if (pe_) return pe_; }
 #define PATH(var, uptr) PATHW(var, uptr, 0)
 /* portapapeles: texto o imagen ("ZIMG" + ancho + alto + pixeles), hasta 32 MB */
-static u8 *clip; static u32 clip_n, clip_cap;
+static u8 *clip; static u32 clip_n, clip_cap, clip_gen;   /* clip_gen: sube con cada cambio (el escritorio remoto lo vigila) */
 
 typedef struct { u64 mem_total, mem_free, uptime_ms; u32 scr_w, scr_h, nproc, boot_mode; char cpu[49]; char pad[7]; u64 tsc_khz; int layout; u8 hwmac[6], pad2[2]; } zsys_t;
 typedef struct { u8 bus, dev, fn, cls, sub, pif; u16 vendor, device; } zpci_t;
@@ -37,7 +37,7 @@ u64 syscall_dispatch(regs_t *r) {
     case 12: { char m[256]; if (user_str((char *)a, m, 256) < 0) return E_INVAL; kprintf("[%s] %s\n", cur->proc->name, m); return 0; }
     case 13: { UCHK(a, b); return dmesg_read((char *)a, b); }
     case 14: key_layout = a ? 1 : 0; return 0;
-    case 15: { UCHK(a, b); u32 n = MIN(b, 32u << 20); if (n > clip_cap) { u8 *nb = kmalloc(n); if (!nb) return E_NOMEM; kfree(clip); clip = nb; clip_cap = n; } memcpy(clip, (void *)a, n); clip_n = n; return n; }
+    case 15: { UCHK(a, b); u32 n = MIN(b, 32u << 20); if (n > clip_cap) { u8 *nb = kmalloc(n); if (!nb) return E_NOMEM; kfree(clip); clip = nb; clip_cap = n; } memcpy(clip, (void *)a, n); clip_n = n; clip_gen++; return n; }
     case 16: { if (!a) return clip_n; UCHK(a, b); u32 n = MIN(b, clip_n); if (n) memcpy((void *)a, clip, n); return n; } /* a = 0: tamano */
 
     case 20: { UCHK(a, sizeof(zwincfg_t)); zwincfg_t cf = *(zwincfg_t *)a; char t[64] = ""; if (cf.title && user_str((char *)cf.title, t, 64) < 0) return E_INVAL; return wm_create(&cf, t); }
@@ -107,6 +107,22 @@ u64 syscall_dispatch(regs_t *r) {
         return guard_syscall(a, b, c); }
     case 115: { char pw[200] = ""; if (b && user_str((char *)b, pw, 200) < 0) return E_INVAL; long r = crypt_syscall((int)a, pw); memset(pw, 0, sizeof pw); return r; }
     case 113: { int o[5]; int r = acpi_battery(o); if (r) return r; UCHK(a, sizeof o); memcpy((void *)a, o, sizeof o); return 0; }
+    /* escritorio remoto: 0 puntero (x, y, forma), 1 tecla (HID, pulsada), 2 raton (x, y, botones, rueda), 3 copia del sonido
+       (1 empezar, 0 parar), 4 leerla (PCM 48 kHz, 16 bits, estereo), 5 contador de cambios del portapapeles.
+       Mover el raton, teclear y oir el equipo solo puede hacerlo el programa remoto y fuera de la sesion de invitado. */
+    case 122: {
+        if (a >= 1 && a <= 4 && (strcmp(cur->proc->name, "remoto") || sess_guest())) return E_ACCES;
+        switch (a) {
+        case 0: { UCHK(b, 12); extern void wm_cursor(i32 *); wm_cursor((i32 *)b); return 0; }
+        case 1: if (b < 4 || b > 0xE7) return E_INVAL; input_key((u8)b, !!c); return 0;
+        case 2: input_abs((int)MAX(0, MIN((i64)b, (i64)scr_w - 1)), (int)MAX(0, MIN((i64)c, (i64)scr_h - 1)), scr_w - 1, scr_h - 1, (int)(d & 7), (int)e); return 0;
+        case 3: { extern int snd_monitor(int); return snd_monitor((int)b); }
+        case 4: { UCHK(b, c); extern i64 snd_monitor_read(void *, u64); return snd_monitor_read((void *)b, c); }
+        case 5: return clip_gen;
+        }
+        return E_INVAL; }
+    case 121: { if ((a == 1 || a == 2) && cur->proc->pid != 1) return E_ACCES;   /* limite de carga y bateria simulada: solo el escritorio */
+        if (a == 3) { char m[48]; acpi_bat_ctl(3, (long)m, 0); UCHK(b, 48); memcpy((void *)b, m, 48); return 0; } return acpi_bat_ctl(a, b, c); }
     case 109: { char pb[8] = "", pc[8] = ""; if (b && user_str((char *)b, pb, 8) < 0) return E_INVAL; if (c && user_str((char *)c, pc, 8) < 0) return E_INVAL; return sess_syscall(a, b ? pb : 0, c ? pc : 0); }
     case 108: { UCHK(b, c); extern long usbprn_write(int, const void *, long); return usbprn_write(a, (const void *)b, c); }
     case 106: { char n[16]; if (user_str((char *)a, n, 16) < 0) return E_INVAL; return blk_eject(n); }

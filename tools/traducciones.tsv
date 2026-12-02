@@ -1807,3 +1807,152 @@ Después aparecerá «¿Confiar en este ordenador?».	-	Then "Trust This Compute
 El iPhone no ha respondido.	-	The iPhone did not respond.
 Para compartir Internet, activa «Punto de acceso personal» en los Ajustes del iPhone.	-	To share the Internet, turn on Personal Hotspot in the iPhone's Settings.
 Cierra esta ventana para cancelar.	-	Close this window to cancel.
+Batería al %d %%: al 20 %% se apagará el equipo. Conecta el cargador.	-	Battery at %d%%: the computer will shut down at 20%%. Plug in the charger.
+con el cargador, protegida (hasta el 80 %)	-	on the charger, protected (up to 80%)
+PIN incorrecto 3 veces: se apaga el equipo	-	Wrong PIN 3 times: shutting down
+PIN incorrecto. Quedan 2 intentos	-	Wrong PIN. 2 tries left
+PIN incorrecto. Al siguiente fallo se apaga	-	Wrong PIN. One more and it shuts down
+Batería al %d %%: el equipo se apagará en %d s. Conecta el cargador.	-	Battery at %d%%: the computer will shut down in %d s. Plug in the charger.
+Desbloquea para guardar tus cambios.	-	Unlock to save your changes.
+Batería al %d %%	-	Battery at %d%%
+Para proteger la batería, el equipo se apaga al llegar al 20 %.	-	To protect the battery, the computer shuts down when it reaches 20%.
+La batería se está agotando.	-	The battery is running out.
+Guarda tus cambios: el equipo se apagará en %d s.	-	Save your changes: the computer will shut down in %d s.
+Si conectas el cargador, no se apaga.	-	If you plug in the charger, it will not shut down.
+Seguir sin proteger la batería	-	Keep going without protecting the battery
+Guardar y apagar ahora	-	Save and shut down now
+Cerrando los programas. Si preguntan, contesta si quieres guardar.	-	Closing the programs. If they ask, answer whether you want to save.
+Esperando a:	-	Waiting for:
+Se apagará en %d s como mucho.	-	It will shut down in %d s at most.
+Apagar ya	-	Shut down now
+Batería no encontrada: el equipo no se apaga.	-	Battery not found: the computer will not shut down.
+Cargador conectado: el equipo no se apaga.	-	Charger connected: the computer will not shut down.
+Protección desactivada: el equipo no se apaga.	-	Protection turned off: the computer will not shut down.
+El equipo se va a apagar. ¿Guardar los cambios?	-	The computer is about to shut down. Save the changes?
+Guardado al apagar	-	Saved at shutdown
+Ahora	-	Now
+Este equipo no tiene batería (o el sistema no la encuentra).	-	This computer has no battery (or the system cannot find it).
+Proteger la batería	-	Protect the battery
+Máxima autonomía	-	Maximum battery life
+Carga hasta el 80 % y, con el cargador enchufado, no pasa de ahí.	-	Charges up to 80% and stays there while the charger is plugged in.
+Carga hasta el 100 % y se usa hasta el final.	-	Charges up to 100% and is used until it runs out.
+Sin cargador se usa hasta el 20 %: entonces pide guardar los cambios y se apaga.	-	Without the charger it is used down to 20%: then it asks you to save your changes and shuts down.
+Al 1 % pide guardar los cambios y se apaga, para no perder nada.	-	At 1% it asks you to save your changes and shuts down, so nothing is lost.
+El controlador de este equipo (%s) limita la carga por sí mismo,	-	This computer's controller (%s) limits the charge by itself,
+también con el equipo apagado.	-	even when the computer is off.
+Ahora: empieza a cargar por debajo del %d %% y para en el %d %%.	-	Now: starts charging below %d%% and stops at %d%%.
+Ahora: carga hasta el %d %%.	-	Now: charges up to %d%%.
+Este equipo no deja limitar la carga: seguirá cargando hasta el 100 %.	-	This computer does not allow limiting the charge: it will keep charging up to 100%.
+El apagado al 20 % sí funciona.	-	Shutting down at 20% does work.
+Con el cargador enchufado el equipo nunca se apaga por la batería.	-	With the charger plugged in, the computer never shuts down because of the battery.
+Se puede cambiar en cualquier momento.	-	You can change this at any time.
+batería simulada	-	simulated battery
+Escritorio remoto	-	Remote desktop
+Dejar que otros controlen este equipo	-	Let others control this computer
+Su número	-	Its number
+Contraseña de un solo uso	-	One-time password
+Controlado ahora por	-	Now controlled by
+Esperando conexiones	-	Waiting for connections
+Esperando también en el relé (por Internet)	-	Also waiting on the relay (over the Internet)
+El relé no contesta	-	The relay does not answer
+Desconectar	-	Disconnect
+Arrancando el servicio...	-	Starting the service...
+Nadie puede conectarse a este equipo.	-	Nobody can connect to this computer.
+Controlar otro equipo	-	Control another computer
+Número del equipo o dirección (IP o nombre)	-	Computer number or address (IP or name)
+Conectar	-	Connect
+En la red local	-	On the local network
+(buscando...)	-	(searching...)
+Recientes	-	Recent
+Contraseña fija...	-	Permanent password...
+Relé...	-	Relay...
+Nombre...	-	Name...
+Contraseña fija	-	Permanent password
+Para entrar sin que nadie acepte (vacía: quitarla). Mínimo 8 caracteres.	-	To get in without anyone accepting (empty: remove it). At least 8 characters.
+Contraseña fija quitada.	-	Permanent password removed.
+La contraseña fija necesita 8 caracteres o más.	-	The permanent password needs 8 characters or more.
+Contraseña fija guardada.	-	Permanent password saved.
+Relé	-	Relay
+Dirección del relé (servidor:puerto o servidor:puerto/clave), vacía para no usarlo:	-	Relay address (server:port or server:port/key), empty to not use one:
+Cómo verán este equipo los demás:	-	How others will see this computer:
+Controlado por	-	Controlled by
+quiere ver y controlar este equipo.	-	wants to see and control this computer.
+Se rechaza solo en %d s.	-	Rejected automatically in %d s.
+Calidad: máxima	-	Quality: best
+Calidad: equilibrada	-	Quality: balanced
+Calidad: rápida	-	Quality: fast
+Buscando el equipo en la red local...	-	Looking for the computer on the local network...
+Probando la última dirección conocida...	-	Trying the last known address...
+Llamando a través del relé...	-	Calling through the relay...
+No se encuentra el equipo ni en la red local ni en el relé.	-	The computer is neither on the local network nor on the relay.
+No se encuentra el equipo en la red local. Para llegar por Internet, pon un relé (botón «Relé...») o escribe su dirección.	-	The computer is not on the local network. To reach it over the Internet, set a relay (the "Relay..." button) or type its address.
+Conectando...	-	Connecting...
+No se puede conectar con esa dirección.	-	Cannot connect to that address.
+Saludo cifrado...	-	Encrypted handshake...
+El otro equipo no contesta como un escritorio remoto de ZunzunOS.	El otro equipo no contesta como un escritorio remoto de ZunzúnOS.	The other computer does not answer like a ZunzúnOS remote desktop.
+El equipo que ha contestado no es el que buscas (su clave no corresponde al número).	-	The computer that answered is not the one you want (its key does not match the number).
+¡Atención! La clave de ese equipo ha cambiado desde la última vez: podría ser un impostor. No se conecta.	-	Warning! That computer's key has changed since last time: it could be an impostor. Not connecting.
+Esperando a que acepten en el otro equipo...	-	Waiting for the other computer to accept...
+Se cortó la conexión.	-	The connection was cut.
+Contraseña incorrecta.	-	Wrong password.
+En el otro equipo han rechazado la conexión.	-	The other computer rejected the connection.
+El otro equipo ya está controlado por alguien.	-	The other computer is already being controlled by someone.
+Demasiados intentos fallidos: el otro equipo no acepta más durante 10 minutos.	-	Too many failed attempts: the other computer will not accept more for 10 minutes.
+El otro equipo no admite pedir permiso: hace falta su contraseña.	-	The other computer does not allow asking for permission: its password is needed.
+El otro equipo ha cortado la conexión.	-	The other computer closed the connection.
+Conexión terminada.	-	Connection ended.
+Pantalla completa	-	Full screen
+Enviar archivos...	-	Send files...
+Sonido: sí	-	Sound: on
+Sonido: no	-	Sound: off
+Ventana	-	Window
+Contraseña del otro equipo:	-	The other computer's password:
+Recordar la contraseña para este equipo	-	Remember the password for this computer
+Pedir permiso	-	Ask for permission
+Enviar al otro equipo	-	Send to the other computer
+Enviando...	-	Sending...
+En el otro equipo hay %lu MB de archivos copiados. ¿Traerlos a este equipo?	-	There are %lu MB of copied files on the other computer. Bring them to this computer?
+Has copiado %lu MB de archivos. ¿Pasarlos al otro equipo?	-	You copied %lu MB of files. Pass them to the other computer?
+Comprobando la contraseña...	-	Checking the password...
+Sesión Wayland: para dejar controlar este	-	Wayland session: to let others control this
+equipo, entra con la sesión X11 (Xorg).	-	computer, log in with the X11 (Xorg) session.
+o su dirección en la red local: %s	-	or its address on the local network: %s
+(sin red: no tiene dirección)	-	(no network: it has no address)
+Esperando conexiones en la red local	-	Waiting for connections on the local network
+Sin relé: desde otras redes solo se le puede llamar por su dirección (puerto 7143 abierto en el router).	-	No relay: from other networks it can only be reached by its address (port 7143 open on the router).
+Esperando también en el relé %s (por Internet).	-	Also waiting on the relay %s (over the Internet).
+No se encuentra el relé %s: revisa la dirección (botón «Relé...»).	-	Relay %s not found: check the address (the "Relay..." button).
+El relé %s no acepta la clave (lo que va tras la barra /).	-	Relay %s does not accept the key (what comes after the slash /).
+El relé %s no contesta: tiene que estar en marcha zzremoto-rele en esa máquina, con el puerto 7142 abierto. Mira «Relé...».	-	Relay %s does not answer: zzremoto-rele must be running on that machine, with port 7142 open. See "Relay...".
+Nadie puede conectarse a este equipo. Para que otros lo controlen, marca la casilla de arriba.	-	Nobody can connect to this computer. To let others control it, tick the box above.
+(ninguno)	-	(none)
+Si el equipo no sale aquí, escribe su número o su dirección local (sale en su ventana).	-	If the computer does not show up here, type its number or its local address (shown in its window).
+Qué es el relé	-	What the relay is
+Es un punto de encuentro para llegar a equipos que están en otras redes (por Internet). Los dos equipos se conectan a él y él los une; como los dos llaman hacia fuera, funciona aunque no se puedan abrir puertos en el router.	-	It is a meeting point to reach computers on other networks (over the Internet). Both computers connect to it and it joins them; since both call outwards, it works even if no ports can be opened on the router.
+Es un programa, zzremoto-rele, que tiene que estar en marcha en una máquina a la que lleguen los dos equipos: un servidor de Internet, o un equipo Debian de tu casa con el puerto TCP 7142 abierto en el router. En Debian viene con el paquete: zzremoto-rele, o para siempre: sudo systemctl enable --now zzremoto-rele	-	It is a program, zzremoto-rele, that must be running on a machine both computers can reach: an Internet server, or a Debian computer at home with TCP port 7142 open on the router. On Debian it comes with the package: zzremoto-rele, or permanently: sudo systemctl enable --now zzremoto-rele
+No es la dirección del otro equipo ni la de tu router. Pon la misma en los dos equipos. Dentro de la red local no hace falta: déjalo vacío.	-	It is not the address of the other computer nor that of your router. Put the same one on both computers. Inside the local network it is not needed: leave it empty.
+Dirección del relé (servidor:7142, o servidor:7142/clave):	-	Relay address (server:7142, or server:7142/key):
+Probar	-	Test
+Quitar el relé	-	Remove the relay
+Eso parece el número de un equipo: aquí va la dirección de la máquina donde está en marcha el relé.	-	That looks like a computer's number: this needs the address of the machine where the relay is running.
+Escribe primero la dirección del relé.	-	Type the relay address first.
+El relé contesta. Desde él, este equipo se ve con la IP pública %s. Pulsa Guardar y pon la misma dirección en el otro equipo.	-	The relay answers. From it, this computer is seen with the public IP %s. Press Save and put the same address on the other computer.
+No se encuentra ese nombre. Revisa la dirección.	-	That name cannot be found. Check the address.
+Contesta, pero no acepta la clave (lo que va tras la barra /).	-	It answers, but does not accept the key (what comes after the slash /).
+No contesta. En esa máquina tiene que estar en marcha zzremoto-rele y, si está detrás de un router, abierto (reenviado) el puerto TCP 7142.	-	No answer. zzremoto-rele must be running on that machine and, if it is behind a router, TCP port 7142 must be open (forwarded).
+Relé quitado.	-	Relay removed.
+Relé guardado.	-	Relay saved.
+Ese número es el de este mismo equipo. Escribe el del equipo que quieres controlar (sale en su ventana, en «Su número»).	-	That is this computer's own number. Type the number of the computer you want to control (shown in its window, under "Its number").
+El equipo %s contestó en la red local, pero no deja conectar (su puerto TCP 7143 está cerrado: un cortafuegos o el servicio se acaba de parar).	-	Computer %s answered on the local network, but does not accept the connection (its TCP port 7143 is closed: a firewall, or the service has just stopped).
+Ningún equipo de la red local contesta con el número %s.	-	No computer on the local network answers with number %s.
+En ese equipo tiene que estar marcado «Dejar que otros controlen este equipo» y el número tiene que ser el que sale en su ventana. Si tiene cortafuegos, debe dejar pasar el puerto 7143 (en Debian: sudo ufw allow 7143).	-	On that computer "Let others control this computer" must be ticked and the number must be the one shown in its window. If it has a firewall, it must let port 7143 through (on Debian: sudo ufw allow 7143).
+También puedes escribir su dirección local, que sale en su ventana debajo del número.	-	You can also type its local address, shown in its window below the number.
+Si está en otra red (por Internet), pon un relé en los dos equipos (botón «Relé...») o escribe su dirección.	-	If it is on another network (over the Internet), set a relay on both computers (the "Relay..." button) or type its address.
+El relé (%s) no contesta: tiene que estar en marcha zzremoto-rele en esa máquina, con su puerto (7142) abierto.	-	The relay (%s) does not answer: zzremoto-rele must be running on that machine, with its port (7142) open.
+No se encuentra el relé «%s»: revisa la dirección.	-	Relay "%s" not found: check the address.
+El relé (%s) funciona, pero ese equipo no está esperando en él: pon el mismo relé en ese equipo y deja marcado «Dejar que otros controlen este equipo».	-	The relay (%s) works, but that computer is not waiting on it: set the same relay on that computer and keep "Let others control this computer" ticked.
+El relé (%s) no acepta la clave (lo que va tras la barra /).	-	The relay (%s) does not accept the key (what comes after the slash /).
+No se encuentra el nombre «%s».	-	The name "%s" cannot be found.
+No contesta %s (puerto TCP 7143).	-	%s does not answer (TCP port 7143).
+En ese equipo tiene que estar marcado «Dejar que otros controlen este equipo»; si tiene cortafuegos, debe dejar pasar el puerto 7143.	-	On that computer "Let others control this computer" must be ticked; if it has a firewall, it must let port 7143 through.
+Si es una dirección pública de Internet, el router de esa casa tiene que reenviar el puerto TCP 7143 a ese equipo; y desde dentro de la misma casa no sirve: usa su dirección local (empieza casi siempre por 192.168.).	-	If it is a public Internet address, the router of that house must forward TCP port 7143 to that computer; and from inside the same house it does not work: use its local address (it almost always starts with 192.168.).

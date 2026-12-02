@@ -61,7 +61,14 @@ ok "forense: lectores NTFS y registro (en el Mac, con discos estropeados)"; tool
 ok "forense: reconocer un Windows y guardar el expediente"; python3 -I tools/forense_test.py "$S/r-fo" 2>&1 | filt
 ok "forense: Lab (expediente anonimizado, pruebas pedidas y aprobadas)"; python3 -I tools/forense_lab_test.py "$S/r-fl" 2>&1 | filt
 ok "clonar: MBR y GPT, mayor y menor, sector ilegible, sistema en uso; las copias arrancan"; python3 -I tools/clonar_test.py "$S/r-clon" 2>&1 | filt
-ok "sesiones"; python3 -I tools/sesion_test.py "$S/r-ses" "$K" 2>&1 | filt
+ok "sesiones: PIN, invitado, bloqueo, tres PIN incorrectos apagan, idioma y apagar en la pantalla de inicio"; python3 -I tools/sesion_test.py "$S/r-ses" "$K" 2>&1 | filt
+ok "bateria protegida (simulada): aviso al 20 %, guardar y apagar, cargador, modos, pantalla de inicio"; python3 -I tools/bateria_test.py "$S/r-batq" "$K" 2>&1 | filt
+ok "escritorio remoto (en el Mac): LZ, codec de pantalla, Noise XX, PBKDF2"; tools/pruebas/remoto/correr.sh "$S/r-remh" 2>&1 | filt
+ok "escritorio remoto: dos ZunzunOS, teclado, pantalla completa, portapapeles, archivos, enviar y sonido"; python3 -I tools/remoto_test.py "$S/r-rem" 2>&1 | filt
+if docker info >/dev/null 2>&1 && docker image inspect zzremoto-debian >/dev/null 2>&1; then
+ok "escritorio remoto en Debian (Docker): teclado, portapapeles, archivos, sonido, permiso y rele"; python3 -I tools/remoto_linux_test.py "$S/r-reml" 2>&1 | filt
+ok "escritorio remoto ZunzunOS <-> Debian en los dos sentidos"; python3 -I tools/remoto_cruzada_test.py "$S/r-remc" 2>&1 | filt
+else ok "escritorio remoto en Debian: sin Docker (o sin la imagen zzremoto-debian), no se prueba"; fi
 ok "raspberry pi 2 (QEMU raspi2b): arranque, tactil, teclado en pantalla, calibracion, tarjeta SD, teclado y red USB"; make pi >/dev/null 2>&1 || echo "FALLO: make pi"
 mkdir -p "$S/r-pi/fw"; for f in bootcode.bin start.elf fixup.dat; do echo "solo para QEMU" > "$S/r-pi/fw/$f"; done
 python3 -I tools/mkpi.py sd build/pi/kernel7.img "$S/r-pi/fw" "$K/pi-sd.img" 268435456 >/dev/null && python3 -I tools/pi_test.py "$S/r-pi" --sd "$K/pi-sd.img" --usb 2>&1 | filt

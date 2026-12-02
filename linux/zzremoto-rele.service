@@ -1,0 +1,14 @@
+[Unit]
+Description=Rele del escritorio remoto de ZunzunOS (TCP 7142) / ZunzunOS remote desktop relay
+Documentation=file:///usr/share/doc/zzremoto/REMOTO.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/zzremoto-rele --puerto 7142
+DynamicUser=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

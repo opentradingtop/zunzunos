@@ -21,7 +21,10 @@ typedef __builtin_va_list va_list;
 const char *tr(const char *s); const char *trl(const char *s); const unsigned char *z_glyph(int cp);
 #define _(s) tr(s)
 
-#ifdef __arm__
+#if defined(Z_LINUX)
+/* Linux (escritorio remoto para Debian): las llamadas al sistema las atiende linux/zlinux.c con X11, PulseAudio y POSIX */
+long sc5(long n, long a, long b, long c, long d, long e); u64 z_cycles(void);
+#elif defined(__arm__)
 /* llamada al sistema: svc #0 con el numero en r7 y los argumentos (32 bits) en r0-r4; el resultado vuelve en r0:r1 */
 static inline long sc5(int n, int a, int b, int c, int d, int e) {
     register int r0 __asm__("r0") = a, r1 __asm__("r1") = b, r2 __asm__("r2") = c, r3 __asm__("r3") = d, r4 __asm__("r4") = e, r7 __asm__("r7") = n;
@@ -95,6 +98,7 @@ static inline void z_poweroff(void) { SC1(90, 0); }
 static inline const char *z_print_arg(const char *a, int *p) { const char *k = "--imprimir "; int i = 0; while (k[i] && a[i] == k[i]) i++; *p = !k[i]; return *p ? a + 11 : a; }
 /* sesion: 0 consulta (bits 0-2 modo 1 admin 2 invitado, 8 hay PIN, 16 hay /sys), 1 entrar como admin, 2 invitado, 3 cerrar, 4 cambiar PIN, 5 comprobar PIN */
 static inline int z_sess(int op, const char *a, const char *b) { return SC3(109, op, a, b); }
+#define SESS_APAGAR (-200)   /* z_sess 1 (entrar) y 5 (desbloquear): tercer PIN incorrecto seguido, el escritorio apaga el equipo */
 /* guardia de red: registro de conexiones y permiso de Internet por programa (kernel/guardia.c) */
 typedef struct { u64 t, t0; u32 seq, ip; u16 port; u8 proto, verdict; u32 count; char app[24]; char host[48]; u64 tx, rx; } zconn;   /* verdict 1 Internet, 2 bloqueado, 3 red local */
 typedef struct { char name[24]; u32 pol; } zrule;   /* pol 0 preguntar, 1 permitir, 2 bloquear */
@@ -108,7 +112,17 @@ int z_pass_dialog(const char *title, const char *msg, char *buf, int cap); int z
 int z_rules_load(void); int z_rules_save(void); const char *z_app_name(const char *bin);
 /* bateria: o[0] hay, o[1] %, o[2] cargando, o[3] con cargador, o[4] descargando; error si no se puede leer */
 static inline int z_battery(int o[5]) { return SC1(113, o); }
+/* limite de carga: op 0 estado (1 bateria, 2 limitable, 4 simulada; bits 8-15 inicio, 16-23 parada), 1 umbrales (inicio, parada),
+   2 simular (porcentaje o -1, cargador), 3 modelo (48 bytes en a) */
+static inline long z_bat_ctl(int op, long a, long b) { return op == 3 ? SC2(121, 3, a) : SC3(121, op, a, b); }
+#define CLOSE_APAGAR 1     /* EV_CLOSE con e.x = 1: el equipo se apaga; si hay cambios, preguntar si se guardan */
+#define CLOSE_APAGAR_YA 2  /* e.x = 2: se apaga sin nadie delante (pantalla bloqueada): guardar sin preguntar */
 static inline long z_idle_ms(void) { return SC0(110); } /* tiempo sin tocar teclado ni raton */
+/* escritorio remoto (llamada 122): 0 puntero (x, y, forma 0 flecha, 1-4 flechas de cambiar tamano), 1 tecla (HID, pulsada),
+   2 raton (x, y, botones, rueda), 3 copia de lo que suena (1/0), 4 leerla (PCM 48 kHz estereo 16 bits), 5 contador de cambios
+   del portapapeles. 1-4 solo para el programa remoto. Ventanas: zw_op(id, 6, 1) no pintar el puntero encima (el programa
+   pinta el suyo), zw_op(id, 7, 1) recibir todas las teclas tal cual con el foco (tambien Mayus, Ctrl, Alt y los atajos) */
+static inline long z_remote(int op, long a, long b, long c, long d) { return SC5(122, op, a, b, c, d); }
 static inline int z_screen(int on) { return SC1(111, on); }
 static inline int z_capture(u32 *px, long npix) { return SC2(112, px, npix); } /* devuelve ancho << 16 | alto */
 int z_png_save(const char *path, const u32 *px, int w, int h);

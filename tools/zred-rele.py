@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Rele para la Red local de ZunzunOS por Internet (docs/RED.md).
+"""Rele de ZunzunOS por Internet: lo usan Red local (docs/RED.md) y el Escritorio remoto (docs/REMOTO.md). En el paquete
+de Debian del escritorio remoto se instala como zzremoto-rele (y el servicio zzremoto-rele de systemd).
 
 Hace falta solo cuando dos equipos no se pueden llamar directamente (router sin UPnP/NAT-PMP/PCP, CGNAT del movil
 o de la compania, doble NAT). Se pone en cualquier maquina con una direccion accesible desde Internet: un VPS, una
@@ -25,7 +26,7 @@ la primera linea, 10 minutos sin trafico en una conexion unida.
 """
 import argparse, asyncio, hmac, re, sys, time
 
-ap = argparse.ArgumentParser(description='Rele de la Red local de ZunzunOS')
+ap = argparse.ArgumentParser(description='Rele de ZunzunOS (Red local y Escritorio remoto) / ZunzunOS relay (local network and remote desktop)')
 ap.add_argument('--puerto', type=int, default=7142)
 ap.add_argument('--direccion', default='0.0.0.0')
 ap.add_argument('--clave', default='', help='si se pone, los equipos tienen que traerla (host:puerto/clave)')

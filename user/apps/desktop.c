@@ -67,11 +67,33 @@ static int read_jobs(char (*o)[400], int max) { zdirent e; char nm[24][64]; int 
     for (int i = 0; i < c; i++) for (int j = i + 1; j < c; j++) if (strcmp(nm[j], nm[i]) > 0) { char x[64]; strcpy(x, nm[i]); strcpy(nm[i], nm[j]); strcpy(nm[j], x); }
     int k = 0; for (int i = 0; i < c && k < max; i++) { char f[120]; snprintf(f, 120, "/rd/tmp/IMPRESION/%s", nm[i]); char *t = z_readfile(f, 0); if (t) { strncpy0(rj_name[k], nm[i], 64); strncpy0(o[k++], t, 400); free(t); } } return k; }
 static u64 toast_until; static char toast[160];
-static int poll_bat(void) { u64 now = z_ms(); if (bat_t && now - bat_t < 10000) return 0; bat_t = now; int o[5]; int was = bat_ok, op = bat[1], oc = bat[2], oa = bat[3];
+/* ===== Bateria: proteger (carga hasta el 80 %, apaga al 20 %) o autonomia maxima (carga al 100 % y llega al final) =====
+   El limite de carga lo aplica el controlador del equipo si sabe hacerlo (llamada 121; el ThinkPad X220 si): asi se
+   respeta tambien con el equipo apagado. El apagado lo hace el escritorio (bat_tick): avisa, pide a los programas que
+   guarden y apaga. Con el cargador enchufado nunca se apaga. Se cambia en Configuracion, Bateria, en cualquier momento. */
+#define BAT_LO 75     /* con proteccion empieza a cargar por debajo del 75 %... */
+#define BAT_HI 80     /* ...y deja de cargar en el 80 % */
+#define BAT_MIN 20    /* con proteccion, sin cargador, se apaga al llegar aqui */
+#define BAT_FIN 1     /* sin proteccion se usa hasta el final: a este nivel guarda y se apaga para no perder nada */
+#define BOFF_T1 (bat_prot ? 60000 : 30000)   /* cuenta atras antes de cerrar los programas (ms) */
+static int bat_prot = 1, bat_applied = -1, bat_lim, bat_sim = -1, bat_sim_ac; static u64 bat_sim_at;
+static int boff, boff_lvl; static u64 boff_t0, boff_t1;   /* apagado por bateria: 0 no, 1 cuenta atras, 2 cerrando los programas */
+static void bat_cfg(void) {
+    bat_prot = z_cfg_get("bateria_proteger", 1);
+    { static int leida; char *t = leida ? 0 : z_readfile("/sys/ZUNZUN/BATERIA-SIMULADA.TXT", 0);   /* solo pruebas en QEMU: "nivel cargador [tras_segundos]" */
+      if (t) { leida = 1; int v[3] = {0, 0, 0}; char *q = t; for (int i = 0; i < 3 && *q; i++) { v[i] = atoi(q); while (*q && *q != ' ') q++; while (*q == ' ') q++; }
+          bat_sim = v[0]; bat_sim_ac = v[1]; bat_sim_at = z_ms() + v[2] * 1000LL; free(t); z_log("[prueba] bateria simulada"); } }
+    if (bat_sim >= 0 && z_ms() >= bat_sim_at) { z_bat_ctl(2, bat_sim, bat_sim_ac); bat_sim = -1; bat_applied = -1; bat_t = 0; }
+    if (bat_prot == bat_applied) return; bat_applied = bat_prot;
+    long st = z_bat_ctl(0, 0, 0); bat_lim = st >= 0 && (st & 2); if (!bat_lim) return;
+    int lo = bat_prot ? BAT_LO : 0, hi = bat_prot ? BAT_HI : 100; long r = z_bat_ctl(1, lo, hi);
+    char lg[96]; snprintf(lg, 96, "[prueba] bateria limite %d-%d: %s", lo, hi, r ? z_errstr(r) : "OK"); z_log(lg); }
+static int poll_bat(void) { u64 now = z_ms(); if (bat_sim >= 0 && now >= bat_sim_at) bat_cfg(); if (bat_t && now - bat_t < 10000) return 0; bat_t = now; int o[5]; int was = bat_ok, op = bat[1], oc = bat[2], oa = bat[3];
     if (z_battery(o) || !o[0]) { bat_ok = 0; return was; } memcpy(bat, o, sizeof o); bat_ok = 1;
-    static int warned = 101; if (bat[4] && bat[1] <= 10 && bat[1] < warned - 4) { warned = bat[1]; snprintf(toast, 160, _("Batería baja: %d %%. Conecta el cargador."), bat[1]); toast_until = now + 8000; } if (!bat[4]) warned = 101;
+    static int warned = 101; int lim = bat_prot ? BAT_MIN : BAT_FIN;
+    if (!bat[3] && bat[1] <= (bat_prot ? BAT_MIN + 5 : 10) && bat[1] > lim && bat[1] < warned - 4) { warned = bat[1]; snprintf(toast, 160, bat_prot ? _("Batería al %d %%: al 20 %% se apagará el equipo. Conecta el cargador.") : _("Batería baja: %d %%. Conecta el cargador."), bat[1]); toast_until = now + 8000; } if (bat[3]) warned = 101;
     if (!was || op != bat[1] || oc != bat[2] || oa != bat[3]) { char lg[80]; snprintf(lg, 80, "[prueba] bateria %d%% cargando %d cargador %d", bat[1], bat[2], bat[3]); z_log(lg); return 1; } return 0; }
-static const char *bat_text(char *b) { snprintf(b, 120, "%s: %d %%, %s", _("Batería"), bat[1], _(bat[2] ? "cargando" : bat[4] ? "con la batería" : bat[1] >= 99 ? "cargada y con el cargador" : "con el cargador")); return b; }
+static const char *bat_text(char *b) { snprintf(b, 120, "%s: %d %%, %s", _("Batería"), bat[1], _(bat[2] ? "cargando" : bat[4] || !bat[3] ? "con la batería" : bat[1] >= 99 ? "cargada y con el cargador" : bat_prot && bat_lim ? "con el cargador, protegida (hasta el 80 %)" : "con el cargador")); return b; }
 static int poll_status(void) { int o1 = net_st, o2 = prn_st; int ob = poll_bat(); znet ni; net_st = z_netinfo(&ni) ? 0 : !ni.up ? 1 : !ni.dhcp && !ni.local ? 2 : 3;
     zprinter pr[12]; int np = zp_printers(pr, 12); char j[1][400]; int nj = read_jobs(j, 1); prn_st = !np && !nj ? 0 : 1; if (nj) { int st = atoi(j[0]); if (st < 2) prn_st = 2; else if (st == 3) prn_st = 3; }
     return ob || o1 != net_st || o2 != prn_st; }
@@ -165,8 +187,11 @@ static void make_bar(void) { if (bar) zw_close(bar); bar = zw_new("Panel", 0, ba
 static void power_cfg(void);
 static void reload(void) { power_cfg(); z_theme_get(&TH); visible(); desk_scan(); load_wall(); load_clock(); close_menu(); close_cal(); make_bar(); clk[0] = 0; tick_clock(); draw_bg(); draw_bar(); }
 static void set_lang(int l) { ztheme t; z_theme_get(&t); t.lang = l; z_theme_set(&t); z_cfg_set("idioma", l); char m[40]; snprintf(m, 40, "[prueba] idioma %d", l); z_log(m); }
+/* ventanas de los programas (las del escritorio son del proceso 1): cuantas hay y pedirles que se cierren (EV_CLOSE con how) */
+static int apps_open(void) { zwininfo w[32]; int n = zw_list(w, 32), c = 0; for (int i = 0; i < n; i++) c += w[i].pid != 1; return c; }
+static int apps_close(int how) { zwininfo w[32]; int n = zw_list(w, 32), c = 0; for (int i = 0; i < n; i++) if (w[i].pid != 1) { zw_op(w[i].id, 5, how, 0); c++; } return c; }
 /* ===== Sesiones: pantalla de inicio, PIN de 4 cifras, bloqueo e invitado ===== */
-static zwin *lk; static int lst, unlocking, lsel, lfoc2; /* lsel: 0 administrador, 1 invitado (teclado); lfoc2: boton secundario con Tab */ static char pin[5], pin1[5], pin_old[5], lmsg[96]; static u64 lwait_t, lk_open_t;
+static zwin *lk; static int lst, unlocking, lsel, lfoc2; /* lsel: 0 administrador, 1 invitado (teclado); lfoc2: boton secundario con Tab */ static char pin[5], pin1[5], pin_old[5], lmsg[96]; static u64 lwait_t, lk_open_t, off_at, off_t0; static int lfails;   /* off_at: tercer PIN incorrecto, se apaga en ese momento */
 enum { L_PICK, L_PIN, L_NEW1, L_NEW2, L_WAIT, L_OLD, L_CHG1, L_CHG2, L_CONT };
 static int pin_state(void) { return lst == L_PIN || lst == L_NEW1 || lst == L_NEW2 || lst == L_OLD || lst == L_CHG1 || lst == L_CHG2; }
 static void ctext(zwin *w, int cx, int y, const char *s, u32 c, int sc) { int tw = g_textw(s) * sc; if (sc > 1) g_text2(w, cx - tw / 2, y, s, c, sc); else g_text(w, cx - tw / 2, y, s, c); }
@@ -181,12 +206,24 @@ static void card_xy(int k, int *x, int *y, int *sz) { if (lsmall()) { *sz = 190;
 static void kp_rect(int i, int *x, int *y, int *bw, int *bh) { int r = i / 3, c = i % 3; if (lsmall()) { *bw = 64; *bh = 50; *x = (int)lk->w - 232 + c * 72; *y = 46 + r * 56; } else { *bw = 72; *bh = 56; *x = LCX - 120 + c * 84; *y = LCY - 100 + r * 68; } }
 static int pin_cx(void) { return lsmall() ? ((int)lk->w - 232) / 2 + 4 : LCX; }
 static void sb_rect(int *x, int *y) { if (lsmall()) { *x = pin_cx() - 90; *y = 210; } else { *x = LCX - 90; *y = LCY + 186; } }
+/* pantalla de inicio (sin sesion): idioma en la esquina de arriba a la izquierda y apagar en la de la derecha, para que
+   quien no sepa espanol pueda leerla en ingles desde el primer momento (y al reves). En la de 3,5" van abajo. */
+static int lfirst(void) { return !unlocking && lst != L_CONT && !(lst >= L_OLD && lst <= L_CHG2); }
+static void lang_rect(int i, int *x, int *y) { if (lsmall()) { *x = 14 + i * 100; *y = lk->h - 44; } else { *x = 20 + i * 104; *y = 20; } }   /* 96 x 32 */
+static void off_rect(int *x, int *y) { *x = lk->w - (lsmall() ? 14 : 20) - 136; *y = lsmall() ? lk->h - 44 : 20; }                         /* 136 x 32 */
+static void draw_corners(zwin *w) {
+    static const char *LN[2] = {"Español", "English"}; int x, y; char nm[12];   /* cada idioma en su propio idioma: copiado fuera de las constantes, g_text no lo traduce */
+    for (int i = 0; i < 2; i++) { lang_rect(i, &x, &y); strcpy(nm, LN[i]); if (lst == L_PICK && lsel == 2 && TH.lang == i) g_round(w, x - 3, y - 3, 102, 38, 10, 0xFFFFFF); g_round(w, x, y, 96, 32, 8, TH.lang == i ? TH.acc : TH.panel1); ctext(w, x + 48, y + 8, nm, TH.lang == i ? 0xFFFFFF : 0xCBD5E1, 1); }
+    off_rect(&x, &y); u32 c = 0x991B1B; if (lst == L_PICK && lsel == 3) g_round(w, x - 3, y - 3, 142, 38, 10, 0xFFFFFF); g_round(w, x, y, 136, 32, 8, c);
+    int ix = x + 20, iy = y + 16; g_circle(w, ix, iy, 8, 0xFFFFFF, 0); g_circle(w, ix, iy, 7, 0xFFFFFF, 0); g_rect(w, ix - 4, iy - 10, 9, 7, c); g_rect(w, ix - 1, iy - 11, 3, 10, 0xFFFFFF);   /* simbolo de apagar */
+    g_text(w, x + 38, y + 8, _("Apagar"), 0xFFFFFF); }
+static void lock_poweroff(const char *why) { z_log(why); diag(); z_sync(); z_poweroff(); }
 static void draw_lock(void) {
     zwin *w = lk; int cx = LCX, cy = LCY, sm = lsmall(); if (wall) draw_wall(w); else g_grad(w, 0, 0, w->w, w->h, TH.d1, TH.d2);
     u32 t[6]; z_time(t); char a[24], b[40]; z_fmt_time(t, h24, 0, a, 24); z_fmt_date(t, 1, b, 40);
     if (!sm || lst == L_WAIT) { ctext(w, cx + 2, 42, a, 0, 4); ctext(w, cx, 40, a, 0xFFFFFF, 4); ctext(w, cx + 1, 111, b, 0, 1); ctext(w, cx, 110, b, 0xE5E7EB, 1); }
     if (lst == L_PICK || lst == L_CONT) {
-        if (sm) { g_round(w, cx - 236, 6, 472, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); if (lst == L_PICK) ctext(w, cx, w->h - 34, _("Flechas o Tab para elegir, Intro para entrar"), 0x9CA3AF, 1); }
+        if (sm) { g_round(w, cx - 236, 6, 472, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); }
         else { g_round(w, cx - 250, cy - 170, 500, 330, 14, TH.panel1); ctext(w, cx, cy - 145, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); if (lst == L_PICK) ctext(w, cx, cy + 130, _("Flechas o Tab para elegir, Intro para entrar"), 0x9CA3AF, 1); }
         if (lst == L_CONT) { lbtn(w, cx - 100, cy - 40, 200, 80, _("Continuar"), TH.acc); }
         else for (int k = 0; k < 2; k++) { int x, y, cs; card_xy(k, &x, &y, &cs); if (k == lsel) g_round(w, x - 5, y - 5, cs + 10, cs + 10, 15, 0xFFFFFF); g_round(w, x, y, cs, cs, 12, k ? TH.panel2 : TH.acc); { u32 ic = k ? TH.panel2 : TH.acc; g_circle(w, x + 100, y + 70, 40, 0xFFFFFF, 1); g_circle(w, x + 100, y + 58, 14, ic, 1); g_round(w, x + 78, y + 76, 44, 22, 10, ic); if (!k) { g_circle(w, x + 128, y + 96, 11, TH.ui_acc2, 1); g_text(w, x + 125, y + 89, "*", 0xFFFFFF); } }
@@ -202,14 +239,20 @@ static void draw_lock(void) {
         if (lmsg[0]) ctext(w, pcx, my, lmsg, 0xFCA5A5, 1);
         const char *s2 = lsecond(); if (s2) { int sx, sy; sb_rect(&sx, &sy); if (lfoc2) g_round(w, sx - 4, sy - 4, 188, 44, 10, 0xFFFFFF); lbtn(w, sx, sy, 180, 36, _(s2), TH.panel2); }
     }
+    if (lfirst() && !off_at) draw_corners(w);
+    if (boff) { char b[160]; int left = (int)((BOFF_T1 - (long)MIN(z_ms() - boff_t0, (u64)BOFF_T1) + 999) / 1000); int bh = unlocking ? 52 : 34, y = sm ? 4 : (int)w->h - bh - 24;
+        g_round(w, 8, y, w->w - 16, bh, 10, 0xB91C1C); snprintf(b, 160, _("Batería al %d %%: el equipo se apagará en %d s. Conecta el cargador."), boff_lvl, boff == 1 ? left : 0); ctext(w, cx, y + 9, b, 0xFFFFFF, 1);
+        if (unlocking) ctext(w, cx, y + 28, _("Desbloquea para guardar tus cambios."), 0xFECACA, 1); }
     zw_present(w);
 }
 /* Red local: su servicio corre durante la sesion del administrador (con la del invitado no, sus datos son otros) */
-static void red_stop(void) { zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "redlocal")) z_kill(p[i].pid); }
+static void red_stop(void) { zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "redlocal") || !strcmp(p[i].name, "remoto")) z_kill(p[i].pid); }   /* al salir: tambien el escritorio remoto */
 /* iPhone enchufado (el nucleo ve su usbmux): /rd/bin/iphone lo empareja y abre la sesion para que comparta Internet */
 static void iphone_tick(void) { static long visto; long g = z_imux(0, 0, 0, 0); if (g <= 0 || g == visto || guest() || lk) return; zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "iphone")) return;   /* el de la conexion anterior aun no ha visto el cambio: se prueba en la siguiente vuelta */
     visto = g; z_spawn("/rd/bin/iphone", 0); }
 static void red_start(void) { if (guest()) return; zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "redlocal")) return; z_spawn("/rd/bin/redlocal", "--servicio"); }
+/* escritorio remoto: si esta activado, su servicio (si ya hay uno en marcha, el nuevo se va solo) */
+static void remoto_start(void) { if (!guest() && z_cfg_get("remoto_activo", 0)) z_spawn("/rd/bin/remoto", "--servicio"); }
 /* guardia de red: un programa sin permiso quiere salir a Internet; el nucleo espera la respuesta (60 s como mucho) */
 static void guard_ask(void) { zask q; if (z_guard(3, &q, 0) != 1) return; char dest[80], b[200]; if (q.host[0]) strncpy0(dest, q.host, 80); else { char ip[20]; z_fmt_ip(q.ip, ip); if (q.port) snprintf(dest, 80, "%s:%u", ip, q.port); else snprintf(dest, 80, "%s", ip); }
     char lg[160]; snprintf(lg, 160, "[prueba] guardia pregunta: %s -> %s", q.name, dest); z_log(lg);
@@ -225,7 +268,7 @@ static void guard_ask(void) { zask q; if (z_guard(3, &q, 0) != 1) return; char d
 static void crypt_unlock(void) { int st = z_crypt(0, 0); if (!(st & 1) || (st & 2) || guest()) return; char p[200]; z_log("[prueba] cifrado pide la frase");
     for (int tries = 0; ; tries++) { if (!z_pass_dialog("Abrir tus datos", tries ? "Frase incorrecta. Vuelve a escribirla:" : "Tus datos están cifrados. Frase de paso:", p, 190)) { z_log("[prueba] cifrado sin abrir"); break; }
         long r = z_crypt(1, p); memset(p, 0, sizeof p); if (!r) { z_log("[prueba] cifrado abierto"); cfg_load(); reload(); break; } } }
-static void lock_done(void) { zw_close(lk); lk = 0; unlocking = 0; cfg_load(); reload(); z_log("[zz] sesion: escritorio"); crypt_unlock(); z_recover_tmp("/sys", 6); z_rules_load(); red_start(); }
+static void lock_done(void) { zw_close(lk); lk = 0; unlocking = 0; cfg_load(); reload(); z_log("[zz] sesion: escritorio"); crypt_unlock(); z_recover_tmp("/sys", 6); z_rules_load(); red_start(); remoto_start(); }
 static void open_lock(int mode) { /* 0 inicio, 1 bloqueo, 2 cambiar PIN */
     pin[0] = lmsg[0] = 0; int st = sess(); unlocking = mode == 1;
     if (mode == 0) lst = L_PICK; else if (mode == 1) lst = (st & 7) == 1 && (st & 8) ? L_PIN : L_CONT; else lst = st & 8 ? L_OLD : L_CHG1;
@@ -236,13 +279,16 @@ static void admin_enter(void) { int st = sess(); if (!(st & 16) && z_ms() - lwai
 static void pin_full(void) {
     int r; char m[96];
     switch (lst) {
-    case L_PIN: r = unlocking ? z_sess(5, pin, 0) : z_sess(1, pin, 0); if (!r) { lock_done(); return; } if (r > 0) { snprintf(m, 96, _("Demasiados intentos. Espera %d s"), r); strcpy(lmsg, m); } else strcpy(lmsg, _("PIN incorrecto")); break;
+    case L_PIN: r = unlocking ? z_sess(5, pin, 0) : z_sess(1, pin, 0); if (!r) { lfails = 0; lock_done(); return; }
+        if (r == SESS_APAGAR) { strcpy(lmsg, _("PIN incorrecto 3 veces: se apaga el equipo")); off_t0 = z_ms(); off_at = off_t0 + 2500; z_log("[zz] sesion: 3 PIN incorrectos, se apaga");
+            if ((sess() & 7) && apps_close(CLOSE_APAGAR_YA)) off_at = off_t0 + 12000; break; }   /* pantalla bloqueada: los programas guardan sin preguntar antes de apagar */
+        if (r > 0) { snprintf(m, 96, _("Demasiados intentos. Espera %d s"), r); strcpy(lmsg, m); } else { lfails++; strcpy(lmsg, _(lfails == 1 ? "PIN incorrecto. Quedan 2 intentos" : lfails == 2 ? "PIN incorrecto. Al siguiente fallo se apaga" : "PIN incorrecto")); } break;
     case L_NEW1: case L_CHG1: strcpy(pin1, pin); lst = lst == L_NEW1 ? L_NEW2 : L_CHG2; lmsg[0] = 0; break;
     case L_NEW2: case L_CHG2: if (strcmp(pin, pin1)) { strcpy(lmsg, _("Los PIN no coinciden")); lst = lst == L_NEW2 ? L_NEW1 : L_CHG1; break; }
         if (lst == L_NEW2) { z_sess(1, 0, 0); r = z_sess(4, 0, pin1); } else r = z_sess(4, pin_old, pin1);
         if (r) { snprintf(m, 96, "%s: %s", _("No se pudo guardar el PIN"), z_errstr(r)); strcpy(lmsg, m); lst = lst == L_NEW2 ? L_NEW1 : L_CHG1; break; }
         z_log("[zz] sesion: pin guardado"); lock_done(); return;
-    case L_OLD: r = z_sess(5, pin, 0); if (r) { strcpy(lmsg, r > 0 ? _("Demasiados intentos") : _("PIN incorrecto")); break; } strcpy(pin_old, pin); lst = L_CHG1; lmsg[0] = 0; break;
+    case L_OLD: r = z_sess(6, pin, 0); if (r) { strcpy(lmsg, r > 0 ? _("Demasiados intentos") : _("PIN incorrecto")); break; } strcpy(pin_old, pin); lst = L_CHG1; lmsg[0] = 0; break;
     }
     pin[0] = 0;
 }
@@ -250,14 +296,17 @@ static void pin_key(int ch) { int n = strlen(pin); if (ch >= '0' && ch <= '9' &&
 static void lock_back(void) { pin[0] = lmsg[0] = 0; if (lst >= L_OLD && lst <= L_CHG2) lock_done(); else if (lst == L_PIN && unlocking) return; else lst = L_PICK; }
 static void lock_second(void) { if (lst == L_NEW1 || lst == L_NEW2) { z_sess(1, 0, 0); lock_done(); } else lock_done(); }
 static void lock_ev(zevent *e) {
-    int cx = LCX, cy = LCY;
+    int cx = LCX, cy = LCY; if (off_at) return;
     if (e->type == EV_KEY && lst == L_PICK) { /* elegir usuario sin raton */
-        if (e->key == K_LEFT || e->key == K_RIGHT || e->key == K_UP || e->key == K_DOWN || e->key == K_TAB) lsel = !lsel;
-        else if (e->ch == '\n' || e->ch == 13 || e->ch == ' ') { if (lsel == 0) { lwait_t = z_ms(); admin_enter(); } else { z_sess(2, 0, 0); lock_done(); return; } }
+        if (e->key == K_TAB) lsel = (lsel + ((e->mods & M_SHIFT) ? 3 : 1)) % 4;
+        else if (e->key == K_LEFT || e->key == K_RIGHT || e->key == K_UP || e->key == K_DOWN) { if (lsel == 2) { set_lang(!TH.lang); z_theme_get(&TH); } else lsel = lsel < 2 ? !lsel : 0; }
+        else if (e->ch == '\n' || e->ch == 13 || e->ch == ' ') { if (lsel == 2) { set_lang(!TH.lang); z_theme_get(&TH); } else if (lsel == 3) { lock_poweroff("[zz] sesion: apagado desde la pantalla de inicio"); return; } else if (lsel == 0) { lwait_t = z_ms(); admin_enter(); } else { z_sess(2, 0, 0); lock_done(); return; } }
         if (lk) draw_lock(); return; }
     if (e->type == EV_KEY && pin_state() && lsecond() && (e->key == K_TAB || (lfoc2 && (e->ch == '\n' || e->ch == 13)))) { if (e->key == K_TAB) lfoc2 = !lfoc2; else { lfoc2 = 0; lock_second(); return; } if (lk) draw_lock(); return; }
     if (e->type == EV_KEY) { if (pin_state()) { lfoc2 = 0; if (e->ch == 27) lock_back(); else pin_key(e->ch); } else if (lst == L_CONT && (e->ch == '\n' || e->ch == 13 || e->ch == ' ')) { lock_done(); return; } if (lk) draw_lock(); return; }
     if (e->type != EV_DOWN || z_ms() - lk_open_t < 700) return; int x = e->x, y = e->y; /* el clic que despierta la pantalla no cuenta como tecla */
+    if (lfirst()) { int bx, by; for (int i = 0; i < 2; i++) { lang_rect(i, &bx, &by); if (x >= bx && x < bx + 96 && y >= by && y < by + 32) { if (TH.lang != i) { set_lang(i); z_theme_get(&TH); } lmsg[0] = 0; draw_lock(); return; } }
+        off_rect(&bx, &by); if (x >= bx && x < bx + 136 && y >= by && y < by + 32) { lock_poweroff("[zz] sesion: apagado desde la pantalla de inicio"); return; } }
     if (lst == L_PICK) { for (int k = 0; k < 2; k++) { int bx, by, cs; card_xy(k, &bx, &by, &cs); if (x < bx || x >= bx + cs || y < by || y >= by + cs) continue; if (!k) { lwait_t = z_ms(); admin_enter(); } else { z_sess(2, 0, 0); lock_done(); return; } } }
     else if (lst == L_CONT) { if (x >= cx - 100 && x < cx + 100 && y >= cy - 40 && y < cy + 40) { lock_done(); return; } }
     else if (pin_state()) {
@@ -266,7 +315,7 @@ static void lock_ev(zevent *e) {
     }
     if (lk) draw_lock();
 }
-static void lock_tick(void) { static u64 last; u64 now = z_ms(); if (now - last < 1000) return; last = now; if (lst == L_WAIT) { if ((sess() & 16) || now - lwait_t >= 30000) { cfg_load(); admin_enter(); if (lst == L_WAIT) return; if (!(sess() & 16)) { z_sess(1, 0, 0); lock_done(); return; } } } draw_lock(); }
+static void lock_tick(void) { static u64 last; u64 now = z_ms(); if (off_at && (now >= off_at || (now - off_t0 >= 2500 && !apps_open()))) lock_poweroff("[zz] apagado: 3 PIN incorrectos"); if (now - last < 1000) return; last = now; if (lst == L_WAIT) { if ((sess() & 16) || now - lwait_t >= 30000) { cfg_load(); admin_enter(); if (lst == L_WAIT) return; if (!(sess() & 16)) { z_sess(1, 0, 0); lock_done(); return; } } } draw_lock(); }
 static void logout(void) { close_menu(); red_stop(); z_sess(3, 0, 0); cfg_load(); reload(); open_lock(0); }
 static void sess_menu(int sx, int sy) {
     int g = guest(); static const char *A[] = {"Bloquear", "Cambiar PIN", "Cerrar sesión"}, *G[] = {"Bloquear", "Cerrar sesión"};
@@ -275,7 +324,7 @@ static void sess_menu(int sx, int sy) {
 }
 /* ===== Energia: salvapantallas, pantalla apagada y apagado por inactividad ===== */
 static zwin *ss; static u32 *ssi[3]; static int ssw[3], ssh[3], nss, scr_off, ss_min = 10, off_min = 20, off_h = 4, pin_back = 1; static u64 ss_t0, ss_frame, ss_ask;
-static void power_cfg(void) { ss_min = z_cfg_get("salvapantallas", 10); off_min = z_cfg_get("pantalla_off", 20); off_h = z_cfg_get("apagar_h", 4); pin_back = z_cfg_get("pin_al_volver", 1); if (z_cfg_get("salvapantallas_ya", 0)) { z_cfg_set("salvapantallas_ya", 0); ss_ask = z_ms() + 1500; } }
+static void power_cfg(void) { bat_cfg(); ss_min = z_cfg_get("salvapantallas", 10); off_min = z_cfg_get("pantalla_off", 20); off_h = z_cfg_get("apagar_h", 4); pin_back = z_cfg_get("pin_al_volver", 1); if (z_cfg_get("salvapantallas_ya", 0)) { z_cfg_set("salvapantallas_ya", 0); ss_ask = z_ms() + 1500; } }
 static void ss_draw(void) {
     zwin *w = ss; int W = w->w, H = w->h; u64 now = z_ms(), el = now - ss_t0; const u64 D = 20000; int i = nss ? (int)(el / D) % nss : 0; long t = (long)(el % D) * 1024 / D; /* 0..1024 */
     if (!nss) { g_clear(w, 0); } else {
@@ -301,18 +350,72 @@ static void ss_stop(void) {
 /* una clonacion de un disco grande dura horas sin tocar el teclado: con Clonar abierto el equipo no se apaga solo */
 static int copying(void) { zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "clonar")) return 1; return 0; }
 static void power_tick(void) {
-    u64 now = z_ms(); long idle = z_idle_ms();
+    u64 now = z_ms(); long idle = z_idle_ms(); if (boff) { if (ss) ss_stop(); return; }   /* apagado por bateria en marcha: que se vea el aviso */
     if (ss) { if (idle + 300 < (long)(now - ss_t0)) { ss_stop(); return; } if (!scr_off && now - ss_frame >= 70) ss_draw(); }
     if (ss_ask && now >= ss_ask) { ss_ask = 0; ss_start(); return; }
     if (!ss && ss_min && idle >= ss_min * 60000LL) ss_start();
     if (!scr_off && off_min && idle >= off_min * 60000LL) { if (!ss) ss_start(); z_screen(0); scr_off = 1; z_log("[zz] pantalla apagada"); }
     if (off_h && idle >= off_h * 3600000LL) { if (copying()) { static int said; if (!said) { said = 1; z_log("[zz] apagado aplazado: Clonar esta abierto"); } return; } z_log("[zz] apagado por inactividad"); diag(); z_sync(); z_poweroff(); }
 }
+/* ===== Apagado por bateria: con proteccion al 20 %, sin ella al final; nunca con el cargador enchufado =====
+   1) aviso con cuenta atras (60 s con proteccion, 30 s sin ella): "Guardar y apagar ahora" o, con proteccion, seguir sin
+      ella; 2) se pide a cada programa que se cierre (EV_CLOSE con CLOSE_APAGAR): los que tienen cambios preguntan si se
+      guardan; 3) cuando no queda ninguno, o se acaba el plazo, se apaga. Con la pantalla bloqueada nadie puede contestar:
+      se pide CLOSE_APAGAR_YA (guardan sin preguntar). En la pantalla de inicio no hay programas: se apaga al acabar. */
+static zwin *bw; static char boff_names[160];
+#define BW_W 640
+#define BW_H 206
+static void app_names(void) { zwininfo w[32]; int n = zw_list(w, 32); boff_names[0] = 0;
+    for (int i = 0; i < n; i++) if (w[i].pid != 1 && strlen(boff_names) + strlen(w[i].title) + 3 < sizeof boff_names) { if (boff_names[0]) strcat(boff_names, ", "); strcat(boff_names, w[i].title); } }
+static u64 boff_t2(void) { int st = sess(); return !(st & 7) || lk ? 10000 : bat_prot ? 120000 : 40000; }   /* plazo para que los programas guarden */
+static void boff_draw(void) {
+    zwin *d = bw; if (!d) return; char b[220]; u64 now = z_ms(); g_clear(d, UI_BG);
+    snprintf(b, 220, _("Batería al %d %%"), boff_lvl); g_text2(d, 20, 16, b, 0xDC2626, 2);
+    if (boff == 1) { int left = (int)((BOFF_T1 - (long)MIN(now - boff_t0, (u64)BOFF_T1) + 999) / 1000);
+        g_text(d, 20, 60, _(bat_prot ? "Para proteger la batería, el equipo se apaga al llegar al 20 %." : "La batería se está agotando."), UI_TEXT);
+        snprintf(b, 220, _("Guarda tus cambios: el equipo se apagará en %d s."), left); g_textb(d, 20, 82, b, UI_TEXT);
+        g_text(d, 20, 104, _("Si conectas el cargador, no se apaga."), UI_MUTED);
+        if (bat_prot && !guest()) ui_button(d, 16, BW_H - 46, 270, 30, "Seguir sin proteger la batería", 0);
+        ui_button(d, BW_W - 246, BW_H - 46, 230, 30, "Guardar y apagar ahora", 2); }
+    else { int left = (int)(((long)boff_t2() - (long)MIN(now - boff_t1, boff_t2()) + 999) / 1000); app_names();
+        g_text(d, 20, 60, _("Cerrando los programas. Si preguntan, contesta si quieres guardar."), UI_TEXT);
+        snprintf(b, 220, "%s %s", _("Esperando a:"), boff_names); zw_clip(d, 20, 80, BW_W - 40, 20); g_text(d, 20, 82, b, UI_MUTED); zw_noclip(d);
+        snprintf(b, 220, _("Se apagará en %d s como mucho."), left); g_text(d, 20, 104, b, UI_MUTED);
+        ui_button(d, BW_W - 156, BW_H - 46, 140, 30, "Apagar ya", 0); }
+    zw_present(d); }
+static void boff_close(void) { if (bw) { zw_close(bw); bw = 0; } }
+static void boff_now(void) { boff_close(); lock_poweroff("[zz] apagado por bateria"); }
+static void boff_go(int nadie) {   /* paso 2: pedir a los programas que se cierren (cada ventana una sola vez: sus dialogos no) */
+    boff = 2; boff_t1 = z_ms(); int c = apps_close(nadie ? CLOSE_APAGAR_YA : CLOSE_APAGAR);
+    char lg[80]; snprintf(lg, 80, "[zz] bateria: cerrando %d ventanas%s", c, nadie ? " (guardar sin preguntar)" : ""); z_log(lg); }
+static void boff_cancel(const char *why) { boff = 0; boff_close(); snprintf(toast, 160, "%s", _(why)); toast_until = z_ms() + 6000; draw_bar(); char lg[120]; snprintf(lg, 120, "[zz] bateria: no se apaga (%s)", why); z_log(lg); if (lk) draw_lock(); }
+static void bat_tick(void) {
+    static u64 last; u64 now = z_ms(); if (now - last < 500) return; last = now;
+    if (!bat_ok) { if (boff) boff_cancel("Batería no encontrada: el equipo no se apaga."); return; }
+    int lim = bat_prot ? BAT_MIN : BAT_FIN;
+    if (!boff) { if (bat[3] || bat[1] > lim) return; boff = 1; boff_lvl = bat[1]; boff_t0 = now; ss_stop(); close_menu();
+        char lg[96]; snprintf(lg, 96, "[zz] bateria: %d%% sin cargador, apagado en %d s", bat[1], BOFF_T1 / 1000); z_log(lg); }
+    if (bat[3]) { boff_cancel("Cargador conectado: el equipo no se apaga."); return; }
+    if (bat[1] > lim) { boff_cancel("Protección desactivada: el equipo no se apaga."); return; }
+    boff_lvl = bat[1]; int st = sess(), open_s = (st & 7) != 0;
+    if (boff == 1) {
+        if (!open_s) { if (now - boff_t0 >= BOFF_T1) { boff_now(); return; } }
+        else { if (!lk && !bw) { bw = zw_new("Batería", (si.scr_w - BW_W) / 2, (si.scr_h - BW_H) / 2, BW_W, BW_H, WF_DECOR); z_log("[zz] bateria: aviso"); } if (lk) boff_close();
+            if (now - boff_t0 >= BOFF_T1) boff_go(lk != 0); } }
+    if (boff == 2 && (!apps_open() || now - boff_t1 >= boff_t2())) { boff_now(); return; }
+    if (bw) boff_draw(); else if (lk) draw_lock(); }
+static void boff_ev(zevent *e) {
+    if (e->type == EV_REDRAW) { boff_draw(); return; } if (e->type == EV_CLOSE) return;   /* no se puede cerrar: solo el cargador lo para */
+    if (e->type != EV_DOWN || e->y < BW_H - 46 || e->y >= BW_H - 16) return;
+    if (boff == 1 && e->x >= BW_W - 246 && e->x < BW_W - 16) { z_log("[zz] bateria: guardar y apagar ahora"); boff_go(0); boff_draw(); }
+    else if (boff == 1 && bat_prot && !guest() && e->x >= 16 && e->x < 286) { z_cfg_set("bateria_proteger", 0); z_log("[prueba] bateria: seguir sin proteger"); bat_cfg(); boff_cancel("Protección desactivada: el equipo no se apaga."); }
+    else if (boff == 2 && e->x >= BW_W - 156 && e->x < BW_W - 16) boff_now(); }
 int main(const char *a) {
     { zdirent d; strcpy(DESK, z_stat("/sys", &d) ? "/rd/tmp/ESCRITORIO" : "/sys/ESCRITORIO"); if (!z_stat("/rd/tmp", &d) || DESK[1] == 's') z_mkdir(DESK); } desk_scan(); z_sysinfo(&si); bg = zw_new("Escritorio", 0, 0, si.scr_w, si.scr_h, WF_DESKTOP); visible(); make_bar(); load_clock(); tick_clock(); draw_bg(); draw_bar(); z_log("[zz] escritorio listo"); zevent e; u64 t0 = z_ms(); int cfgd = cfg_load(); if (cfgd) reload(); open_lock(0);
-    for (;;) { int got = z_event(&e, ss ? 40 : menu ? 80 : secs ? 250 : 1000); if (menu && fpend >= 0 && z_ms() - fpend_t > 300) { if (menu_hover == fpend) set_fam(fpend); fpend = -1; } tick_clock(); if (lk) lock_tick(); power_tick(); guard_ask(); u64 now = z_ms(); if (shot_at && now >= shot_at) { shot_at = 0; screenshot(0); } if (toast[0] && now >= toast_until) { toast[0] = 0; draw_bar(); } { static u64 lp; if (now - lp > 1500) { lp = now; if (poll_status()) draw_bar(); iphone_tick(); if (nwin) draw_net(); if (pwin) draw_prn(); } } if (!cfgd && now - t0 < 30000 && (cfgd = cfg_load())) { strcpy(DESK, "/sys/ESCRITORIO"); z_mkdir(DESK); reload(); if (qs) draw_qs(); } { static u64 ls; if (now - ls > 3000) { ls = now; int o = nde; dent_t sv = nde ? DE[0] : (dent_t){0}; desk_scan(); if (o != nde || (nde && strcmp(sv.name, DE[0].name))) draw_bg(); } } if (!saved_diag && now - t0 > 30000) { saved_diag = 1; diag(); z_log("[zz] diagnostico guardado"); } if (!got) continue; int ty = TH.panel_top ? PH : 0;
+    for (;;) { int got = z_event(&e, ss ? 40 : menu ? 80 : secs ? 250 : 1000); if (menu && fpend >= 0 && z_ms() - fpend_t > 300) { if (menu_hover == fpend) set_fam(fpend); fpend = -1; } tick_clock(); if (lk) lock_tick(); power_tick(); bat_tick(); guard_ask(); u64 now = z_ms(); if (shot_at && now >= shot_at) { shot_at = 0; screenshot(0); } if (toast[0] && now >= toast_until) { toast[0] = 0; draw_bar(); } { static u64 lp; if (now - lp > 1500) { lp = now; if (poll_status()) draw_bar(); iphone_tick(); if (nwin) draw_net(); if (pwin) draw_prn(); } } if (!cfgd && now - t0 < 30000 && (cfgd = cfg_load())) { strcpy(DESK, "/sys/ESCRITORIO"); z_mkdir(DESK); reload(); if (qs) draw_qs(); } { static u64 ls; if (now - ls > 3000) { ls = now; int o = nde; dent_t sv = nde ? DE[0] : (dent_t){0}; desk_scan(); if (o != nde || (nde && strcmp(sv.name, DE[0].name))) draw_bg(); } } if (!saved_diag && now - t0 > 30000) { saved_diag = 1; diag(); z_log("[zz] diagnostico guardado"); } if (!got) continue; int ty = TH.panel_top ? PH : 0;
         if (ss && e.win == (u32)ss->id) { if (e.type == EV_DOWN || e.type == EV_KEY) ss_stop(); continue; }
         if (lk && e.win == (u32)lk->id) { if (e.type == EV_REDRAW) draw_lock(); else lock_ev(&e); continue; }
+        if (bw && e.win == (u32)bw->id) { boff_ev(&e); continue; }
         if (e.type == EV_REDRAW) { reload(); if (lk) draw_lock(); continue; } if (e.type == EV_WINLIST) { draw_bar(); continue; }
         if (qs && e.win == (u32)qs->id) { if (e.type == EV_DOWN) { qs_drag = 1; qs_set(e.x, e.y); } else if (e.type == EV_MOVE && qs_drag) qs_set(e.x, e.y); else if (e.type == EV_UP) qs_drag = 0; else if (e.type == EV_BLUR || (e.type == EV_KEY && e.ch == 27)) close_qs(); }
         else if (nwin && e.win == (u32)nwin->id) { if (e.type == EV_BLUR || (e.type == EV_KEY && e.ch == 27)) close_net(); }
