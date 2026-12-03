@@ -54,7 +54,7 @@ static int save(void) { char b[400], h1[40], h2[70], h3[70]; hexs(salt, 16, h1);
 /* rutas protegidas: datos del usuario. Quedan fuera el sistema y lo que hace falta antes de entrar (tema, ajustes, PIN) */
 int crypt_path(const char *p) { load(); if (!enabled) return 0;
     if (!strncmp(p, "/sys/DOCS/", 10) || !strncmp(p, "/sys/ESCRITORIO/", 16) || !strncmp(p, "/sys/ZUNZUN-PUNTOS/", 19)) return 1;
-    if (!strncmp(p, "/sys/ZUNZUN/", 12)) { const char *n = p + 12; static const char *X[] = {"KERNEL.BIN", "INITRD.BIN", "CIFRADO.TXT", "SESION.TXT", "TEMA.TXT", "AJUSTES.TXT"}; for (unsigned i = 0; i < sizeof X / sizeof *X; i++) if (!strcmp(n, X[i])) return 0; return 1; }
+    if (!strncmp(p, "/sys/ZUNZUN/", 12)) { const char *n = p + 12; static const char *X[] = {"KERNEL.BIN", "INITRD.BIN", "KERNEL32.BIN", "INITRD32.BIN", "CIFRADO.TXT", "SESION.TXT", "TEMA.TXT", "AJUSTES.TXT"}; for (unsigned i = 0; i < sizeof X / sizeof *X; i++) if (!strcmp(n, X[i])) return 0; return 1; }
     return 0; }
 static void ks(const u8 *nonce, u64 off, u8 *b, u64 n) { u8 ctr[16], k[16]; u64 blk = ~0ULL; for (u64 i = 0; i < n; i++) { u64 o = off + i, bl = o / 16; if (bl != blk) { blk = bl; memcpy(ctr, nonce, 8); for (int j = 0; j < 8; j++) ctr[8 + j] = bl >> (56 - 8 * j); aes_enc(&KA, ctr, k); } b[i] ^= k[o % 16]; } }
 /* al abrir (con la capa de archivos bloqueada): mira la cabecera; un archivo nuevo o vaciado se crea ya cifrado */

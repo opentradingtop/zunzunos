@@ -2,8 +2,8 @@
 #pragma once
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
 typedef int i32;
-#ifdef __arm__
-/* Raspberry Pi (ARMv7 de 32 bits): los punteros y size_t miden 32 bits. El codigo de los programas usa long como
+#if defined(__arm__) || defined(__i386__)
+/* Raspberry Pi (ARMv7) y PC de 32 bits (i686): los punteros y size_t miden 32 bits. El codigo de los programas usa long como
    entero de 64 bits (tamanos, tiempos, fechas de certificados...), como en x86_64; para que siga igual, en la Pi
    long se convierte en long long. Por eso, a partir de aqui no se puede escribir "long long": se usa i64 o u64. */
 typedef unsigned long long u64; typedef long long i64; typedef __SIZE_TYPE__ size_t;
@@ -33,6 +33,14 @@ static inline long sc5(int n, int a, int b, int c, int d, int e) {
 }
 /* contador del temporizador generico (el kernel deja leerlo desde los programas) */
 static inline u64 z_cycles(void) { u32 lo, hi; __asm__ volatile("isb; mrrc p15, 1, %0, %1, c14" : "=r"(lo), "=r"(hi)); return (u64)hi << 32 | lo; }
+#elif defined(__i386__)
+/* llamada al sistema: int $0x40 con el numero en eax y los argumentos (32 bits) en ebx, ecx, edx, esi y edi;
+   el resultado (64 bits) vuelve en edx:eax */
+static inline long sc5(int n, int a, int b, int c, int d, int e) {
+    u32 lo, hi; __asm__ volatile("int $0x40" : "=a"(lo), "=d"(hi) : "0"(n), "b"(a), "c"(b), "1"(c), "S"(d), "D"(e) : "memory", "cc");
+    return (long)((u64)hi << 32 | lo);
+}
+static inline u64 z_cycles(void) { return __builtin_ia32_rdtsc(); }
 #else
 static inline long sc5(long n, long a, long b, long c, long d, long e) {
     long r; __asm__ volatile("int $0x40" : "=a"(r) : "a"(n), "b"(a), "c"(b), "d"(c), "S"(d), "D"(e) : "memory", "cc"); return r;
@@ -286,6 +294,7 @@ int dk_format_part(const char *disk, const zpart *p, u32 ss, int fs, const char 
 int dk_install(const char *disk, u64 total, u32 ss, dk_cb cb);
 int dk_sys_disk(char *out);
 int dk_update_system(const char *mnt, const char *dev, const char *k, const char *i, const char *e, const char *boot, dk_cb cb); void dk_root(const char *dev, char *o);
+int dk_update_all(const char *mnt, const char *dev, dk_cb cb);   /* el sistema que funciona y el de la otra arquitectura (32/64 bits) */
 
 /* impresion (zprint.c) */
 enum { ZPF_SANS, ZPF_SANSB, ZPF_SERIF, ZPF_SERIFB, ZPF_MONO, ZPF_MONOB };

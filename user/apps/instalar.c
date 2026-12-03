@@ -11,7 +11,7 @@ static void draw(void) {
 static void prog(int p, const char *m) { pct = p; strncpy0(msgs, m, 120); draw(); }
 static void update(void) {
     if (sel < 0 || !HM[sel][0]) return; char q[200]; snprintf(q, 200, "%s /%s (%s)? %s", _("¿Actualizar ZunzunOS en"), HM[sel], D[sel].name, _("Tus documentos y ajustes se conservan.")); if (!ui_confirm("Actualizar", q)) return;
-    int e = dk_update_system(HM[sel], HD[sel], "/rd/inst/KERNEL.BIN", "/rd/inst/INITRD.BIN", "/rd/inst/BOOTX64.EFI", "/rd/inst/boot.bin", prog); z_sync(); char m[100]; snprintf(m, 100, "[prueba] actualizacion en %s: %s", HD[sel], e ? z_errstr(e) : "OK"); z_log(m);
+    int e = dk_update_all(HM[sel], HD[sel], prog); z_sync(); char m[100]; snprintf(m, 100, "[prueba] actualizacion en %s: %s", HD[sel], e ? z_errstr(e) : "OK"); z_log(m);
     if (e) { pct = -1; snprintf(msgs, 120, "Error: %s", z_errstr(e)); } else { done = 1; strcpy(msgs, _("Sistema actualizado. Retira la memoria USB y reinicia.")); } }
 static void go(void) {
     if (sel < 0) return; zdisk *d = &D[sel]; char q[160], c[16] = ""; snprintf(q, 160, _("Se borrara TODO %s (%s). Escribe BORRAR:"), d->name, d->model); if (!ui_prompt("Confirmar instalacion", q, c, 16) || strcmp(c, _("BORRAR"))) { strcpy(msgs, _("Instalacion cancelada")); return; }

@@ -102,6 +102,7 @@ static void draw_win(win_t *w) {
     if (w->cw == w->w && w->ch == w->h) { for (int j = b; j < f; j++) memcpy(bb + j * scr_w + a, w->px + (j - w->y) * w->cw + (a - w->x), (e - a) * 4); return; }
     for (int j = b; j < f; j++) { u32 *s = w->px + (u64)(j - w->y) * w->ch / w->h * w->cw, *d = bb + j * scr_w; for (int i = a; i < e; i++) d[i] = s[(u64)(i - w->x) * w->cw / w->w]; }
 }
+static int panel_h(void) { int ph = 0; for (int i = 0; i < nz; i++) if (z[i]->flags & WF_PANEL) ph = z[i]->h; return ph; }
 #ifdef ZZ_TACTIL
 /* ===== Teclado en pantalla (Raspberry Pi con pantalla tactil): lo dibuja el gestor de ventanas encima de todo,
    asi sirve tambien en la pantalla de inicio. Las teclas son codigos HID: las etiquetas salen de la distribucion
@@ -121,7 +122,6 @@ static const okey_t *const ORows[5] = {ORow0, ORow1, ORow2, ORow3, ORow4};
 #define OSK_H (5 * (OSK_KH + 2) + 2)
 int osk_on;   /* la placa lo activa: hay pantalla tactil */
 static int osk_vis, osk_shift, osk_ctrl, osk_altgr, osk_hl = -1; static u64 osk_hl_t;
-static int panel_h(void) { int ph = 0; for (int i = 0; i < nz; i++) if (z[i]->flags & WF_PANEL) ph = z[i]->h; return ph; }
 static int osk_y0(void) { return scr_h - OSK_H - (T.panel_top ? 0 : panel_h()); }   /* encima de la barra de tareas */
 static int osk_key_at(int r, int k, int *x, int *y, int *w) {   /* posicion de la tecla k de la fila r */
     int tot = 0, before = 0; for (int i = 0; ORows[r][i].u; i++) { if (i == k) before = tot; tot += ORows[r][i].w; }
@@ -410,8 +410,10 @@ void fb_early_panic(const char *m) {
     dx0 = dy0 = 0; dx1 = scr_w; dy1 = 60; int a = 0; (void)a;
     for (u32 j = 0; j < 60; j++) { volatile u8 *o = fb + j * pitch; if (bpp == 32) memcpy((void *)o, bb + j * scr_w, scr_w * 4); }
 }
+void fb_fit_panel(void);
 void wm_init(void) {
     if (!bi.fb_addr || !bi.fb_w) { kprintf("wm: sin framebuffer\n"); return; }
+    fb_fit_panel();
     scr_w = bi.fb_w; scr_h = bi.fb_h; pitch = bi.fb_pitch; bpp = bi.fb_bpp; is_rgb = bi.fb_rgb;
 #ifdef __arm__
     extern int fb_in_ram; if (fb_in_ram) fb = P2V(bi.fb_addr); else
@@ -445,21 +447,18 @@ int wm_create(const zwincfg_t *c, const char *title) {
     win_t *w = &wins[id - 1]; memset(w, 0, sizeof *w);
     w->id = id; w->flags = c->flags; w->owner = cur; w->proc = cur->proc; strncpy0(w->title, title, 64);
     int cw = MIN(c->w, (int)scr_w), ch = MIN(c->h, (int)scr_h);
-#ifdef ZZ_TACTIL
-    /* pantalla pequena: una ventana fija que no cabe se muestra reducida (el programa dibuja a su tamano y los toques
-       se traducen); una redimensionable se abre del tamano del area libre */
-    int fit = 0, ph = panel_h(), aw = scr_w - 2, ah = scr_h - ph - TITLE - 1, small = scr_h < 600 && (c->flags & WF_DECOR);
+    /* pantalla pequena (pantalla tactil de la Pi, Eee PC de 1024x600 y 800x480): una ventana fija que no cabe se muestra
+       reducida (el programa dibuja a su tamano y los toques y clics se traducen); una redimensionable se abre del tamano
+       del area libre */
+    int fit = 0, ph = panel_h(), aw = scr_w - 2, ah = scr_h - ph - TITLE - 1, small = (scr_h <= 600 || scr_w < 1024) && (c->flags & WF_DECOR);
     if (small) { if (!(c->flags & WF_RESIZE) && (c->w > aw || c->h > ah)) { cw = MIN(c->w, 1600); ch = MIN(c->h, 1200); fit = 1; } else { cw = MIN(cw, aw); ch = MIN(ch, ah); } }
-#endif
     int e = alloc_canvas(w, cw, ch);
     if (e) { mutex_unlock(&wm); return e; }
     w->x = c->x; w->y = c->y;
     if (c->x < 0 && (c->flags & WF_DECOR)) { cascade = (cascade + 1) % 8; w->x = 60 + cascade * 28; w->y = 50 + cascade * 26; if (w->x + w->w > (int)scr_w) w->x = 1; if (w->y + w->h + 40 > (int)scr_h) w->y = TITLE; }
-#ifdef ZZ_TACTIL
     if (fit) { int mw = aw, mh = ah; if ((u64)mw * ch > (u64)mh * cw) mw = mh * cw / ch; else mh = mw * ch / cw; w->w = mw; w->h = mh; }
     if (small) { int top = TITLE + (T.panel_top ? ph : 0), bot = scr_h - (T.panel_top ? 0 : ph) - 1;
         w->x = MAX(1, MIN(w->x, (int)scr_w - 1 - w->w)); w->y = MAX(top, MIN(w->y, bot - w->h)); }
-#endif
     w->used = 1; z_insert(w); dirty_win(w);
     if (lay(w) == 1 || lay(w) == 3 || lay(w) == 4) set_focus(w);
     notify_list(); mutex_unlock(&wm);

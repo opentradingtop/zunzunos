@@ -180,6 +180,11 @@ void vfs_init(void) {
         char nm[53]; memcpy(nm, e[i].name, 52); nm[52] = 0; rparents(nm);
         rnode_t *r = radd(nm, 0); r->data = ird + e[i].off; r->size = r->cap = e[i].size; r->is_static = 1;
     }
-    rparents("inst/x"); rnode_t *self = radd("inst/INITRD.BIN", 0); self->data = ird; self->size = self->cap = *(u32 *)(ird + 8); self->is_static = 1;
+#ifdef __i386__
+    rparents("inst/x"); rnode_t *self = radd("inst/INITRD32.BIN", 0);   /* el sistema de 32 bits: KERNEL32.BIN e INITRD32.BIN */
+#else
+    rparents("inst/x"); rnode_t *self = radd("inst/INITRD.BIN", 0);
+#endif
+    self->data = ird; self->size = self->cap = *(u32 *)(ird + 8); self->is_static = 1;
     kprintf("initrd: %u archivos\n", n);
 }

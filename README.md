@@ -4,7 +4,7 @@
 
 *A 100% independent, free and truly private OS. Bilingual: Spanish and US English, switched with one click on the flag in the panel.*
 
-Sistema operativo de 64 bits para PC, escrito desde cero e inspirado en
+Sistema operativo para PC de 64 bits (y de 32 bits, como los Asus Eee PC), escrito desde cero e inspirado en
 [KolibriOS](https://kolibrios.org/en). El zunzún es un colibrí. Es una memoria USB
 para **rescatar datos** de equipos averiados y una máquina de escritura sin distracciones.
 
@@ -106,14 +106,15 @@ también se ven desde Windows, macOS y Linux.
 2. Elige la memoria USB.
 3. En UEFI hay que **desactivar Secure Boot**: el cargador no está firmado.
 
-Hace falta un procesador x86 de 64 bits y al menos 64 MB de RAM. No arranca en
-Mac con Apple Silicon.
+Hace falta un procesador x86 y al menos 64 MB de RAM. En los PC sin modo de 64 bits (Pentium M, Celeron M, Atom
+N270/N280: Asus Eee PC) la misma memoria arranca sola el sistema de 32 bits, solo con BIOS ([docs/EEEPC.md](docs/EEEPC.md)).
+No arranca en Mac con Apple Silicon.
 
 ## Límites frente a KolibriOS
 
-- KolibriOS trae más de 250 programas y 20 años de drivers; aquí hay 26 programas.
-- No hay controladores UHCI ni OHCI (USB 1.1).
-- No hay Wi-Fi, escritura en NTFS, XFS, HFS+, APFS, HTTPS, JavaScript, aceleración gráfica ni varios núcleos.
+- KolibriOS trae más de 250 programas y 20 años de drivers; aquí hay unos 40.
+- No hay controlador OHCI (USB 1.1 de chipsets que no son Intel ni VIA); UHCI sí.
+- No hay Wi-Fi, escritura en NTFS, XFS, HFS+, APFS, aceleración gráfica ni varios núcleos.
 - No se incluye ensamblador ni compilador dentro del sistema.
 - Las tarjetas Intel I219 de muchos portátiles modernos no están soportadas.
 - El panel táctil solo funciona si el equipo lo expone por PS/2 o USB, no por I2C.

@@ -2,6 +2,10 @@
 """Crea la imagen de ZunzunOS: MBR + cargador BIOS + particion FAT32 con todo.
 
   mkimage.py boot.bin BOOTX64.EFI kernel.bin initrd.bin leeme.txt salida.img [--disk-bytes N] [--label NOMBRE] [--docs CARPETA]
+             [--i386 KERNEL32.BIN INITRD32.BIN]
+
+Con --i386 se anade el sistema de 32 bits (ZUNZUN/KERNEL32.BIN e INITRD32.BIN): el cargador BIOS lo elige solo
+en los procesadores sin modo de 64 bits (Asus Eee PC y PC de su epoca).
 
 Con --docs los archivos de CARPETA se copian en DOCS/<CARPETA> (Documentos), con nombres 8.3.
 
@@ -32,6 +36,11 @@ if '--docs' in args:
     i = args.index('--docs')
     docs_dir = args[i + 1]
     del args[i:i + 2]
+k32_p = i32_p = None
+if '--i386' in args:
+    i = args.index('--i386')
+    k32_p, i32_p = args[i + 1], args[i + 2]
+    del args[i:i + 3]
 boot_p, efi_p, kern_p, ird_p, leeme_p, out_p = args
 rd = lambda p: open(p, 'rb').read()
 boot, efi, kern, ird, leeme = map(rd, (boot_p, efi_p, kern_p, ird_p, leeme_p))
@@ -99,7 +108,14 @@ k_cl = alloc(kern)
 i_cl = alloc(ird)
 e_cl = alloc(efi)
 l_cl = alloc(leeme)
-zz = mkdir([('KERNEL.BIN', 0x05, k_cl, len(kern)), ('INITRD.BIN', 0x05, i_cl, len(ird))], 0)
+zfiles = [('KERNEL.BIN', 0x05, k_cl, len(kern)), ('INITRD.BIN', 0x05, i_cl, len(ird))]
+if k32_p:
+    k32, i32 = rd(k32_p), rd(i32_p)
+    if k32[:8] != b'ZUNKERN1':
+        sys.exit('KERNEL32.BIN sin firma')
+    k32_cl, i32_cl = alloc(k32), alloc(i32)
+    zfiles += [('KERNEL32.BIN', 0x05, k32_cl, len(k32)), ('INITRD32.BIN', 0x05, i32_cl, len(i32))]
+zz = mkdir(zfiles, 0)
 ef_cl = next_cl                 # EFI ocupa un cluster y BOOT va justo detras
 ef = mkdir([('BOOT', 0x10, ef_cl + 1, 0)], 0)
 bt = mkdir([('BOOTX64.EFI', 0x20, e_cl, len(efi))], ef)
@@ -142,6 +158,9 @@ if boot[512:520] != b'ZZBOOT01':
     sys.exit('cargador sin firma')
 struct.pack_into('<IIII', img, 520, cl_lba(k_cl), (len(kern) + 511) // 512,
                  cl_lba(i_cl), (len(ird) + 511) // 512)
+if k32_p:
+    struct.pack_into('<IIII', img, 536, cl_lba(k32_cl), (len(k32) + 511) // 512,
+                     cl_lba(i32_cl), (len(i32) + 511) // 512)
 img[440:446] = struct.pack('<IH', 0x5A554E5A, 0)
 
 def chs(lba):

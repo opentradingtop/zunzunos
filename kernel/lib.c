@@ -23,6 +23,18 @@ void *memset(void *d, int v, size_t n) {
     a = (u8 *)x; while (n--) *a++ = (u8)v;
     return d;
 }
+#elif defined(__i386__)
+void *memcpy(void *d, const void *s, size_t n) {
+    void *r = d; size_t q = n >> 2, b = n & 3;
+    __asm__ volatile("rep movsl" : "+D"(d), "+S"(s), "+c"(q) : : "memory");
+    __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(b) : : "memory");
+    return r;
+}
+void *memset(void *d, int v, size_t n) {
+    void *r = d;
+    __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(v) : "memory");
+    return r;
+}
 #else
 void *memcpy(void *d, const void *s, size_t n) {
     void *r = d;

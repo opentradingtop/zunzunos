@@ -2,8 +2,8 @@
 #pragma once
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
 typedef signed char i8; typedef short i16; typedef int i32;
-#ifdef __arm__
-/* ARMv7 de 32 bits (Raspberry Pi 2): long mide 32 bits, asi que u64/i64 son long long */
+#if defined(__arm__) || defined(__i386__)
+/* 32 bits (Raspberry Pi 2 y PC i686): long mide 32 bits, asi que u64/i64 son long long */
 typedef unsigned long long u64; typedef long long i64; typedef __SIZE_TYPE__ size_t;
 #else
 typedef unsigned long u64; typedef long i64; typedef unsigned long size_t;
@@ -21,6 +21,8 @@ typedef __builtin_va_list va_list;
 
 #ifdef __arm__
 #include "pi/arch.h"
+#elif defined(__i386__)
+#include "i386/arch.h"
 #else
 /* --- puertos y CPU --- */
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" : : "a"(v), "Nd"(p)); }
@@ -56,6 +58,7 @@ typedef struct PACKED {
     u64 mmap; u32 mmap_count, boot_mode;
     u64 kernel_phys, kernel_size, initrd_phys, initrd_size, rsdp, arena_phys, arena_size;
     u32 fb_rgb, boot_serial;
+    u16 native_w, native_h;   /* tamano del panel segun el EDID (cargador BIOS); 0 si no se sabe */
 } bootinfo_t;
 typedef struct PACKED { u64 base, len; u32 type, acpi; } mment_t;
 extern bootinfo_t bi;
@@ -72,7 +75,7 @@ void serial_init(void); int dmesg_read(char *, int);
 int utf8_decode(const char **); int utf8_encode(u32, char *);
 
 /* --- cpu --- */
-#ifndef __arm__
+#ifdef __x86_64__
 typedef struct { u64 r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax, vec, err, rip, cs, rflags, rsp, ss; } regs_t;
 #define SC_NUM(r) ((r)->rax)
 #define SC_ARGS(r, a, b, c, d, e) u64 a = (r)->rbx, b = (r)->rcx, c = (r)->rdx, d = (r)->rsi, e = (r)->rdi
@@ -82,7 +85,7 @@ extern volatile u64 ticks; extern u64 tsc_khz; extern char cpu_brand[49];
 void fpu_save(void *); void fpu_load(void *); void fpu_init_state(void *);
 
 /* --- memoria --- */
-#ifndef __arm__
+#ifdef __x86_64__
 #define DMAP 0xFFFF800000000000UL
 #define KVMA 0xFFFFFFFF80000000UL
 #define P2V(p) ((void *)((u64)(p) + DMAP))
@@ -241,7 +244,7 @@ extern u32 scr_w, scr_h;
 void fb_early_panic(const char *);
 
 /* --- usb --- */
-void xhci_init(void); void ehci_init(void);
+void xhci_init(void); void ehci_init(void); void uhci_init(void);
 
 /* --- red --- */
 typedef struct netdev {

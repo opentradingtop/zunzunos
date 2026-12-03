@@ -106,8 +106,9 @@ $(B)/zunzun.img: $(B)/boot.bin $(B)/BOOTX64.EFI $(B)/KERNEL.BIN $(B)/INITRD.BIN 
 
 # Imagen para una memoria concreta:  make usb-img DISK_BYTES=4026531840 [LABEL="TYNI CORE"] [DOCS=carpeta]
 LABEL ?= ZUNZUN
+# (lleva tambien el sistema de 32 bits: ver i386.mk)
 usb-img: $(B)/boot.bin $(B)/BOOTX64.EFI $(B)/KERNEL.BIN $(B)/INITRD.BIN
-	python3 -I tools/mkimage.py $(B)/boot.bin $(B)/BOOTX64.EFI $(B)/KERNEL.BIN $(B)/INITRD.BIN docs/LEEME.TXT $(B)/usb.img --disk-bytes $(DISK_BYTES) --label "$(LABEL)" $(if $(DOCS),--docs "$(DOCS)")
+	python3 -I tools/mkimage.py $(B)/boot.bin $(B)/BOOTX64.EFI $(B)/KERNEL.BIN $(B)/INITRD.BIN docs/LEEME.TXT $(B)/usb.img --disk-bytes $(DISK_BYTES) --label "$(LABEL)" $(if $(DOCS),--docs "$(DOCS)") $(USB_I386)
 
 BASE := -m 512 -rtc base=localtime -serial stdio -device VGA,vgamem_mb=32
 run: $(B)/zunzun.img
@@ -121,3 +122,5 @@ clean:
 
 # ===== Raspberry Pi 2 (ARMv7, 32 bits): make pi -> build/pi/kernel7.img; make pi-sd -> build/pi/sd.img =====
 include pi.mk
+# ===== PC de 32 bits (i686, Asus Eee PC): make i386 -> build/i386/KERNEL32.BIN e INITRD32.BIN =====
+include i386.mk

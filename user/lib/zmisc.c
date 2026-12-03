@@ -42,7 +42,7 @@ const zapp z_apps[] = {
     {"Navegador JS","navjs",0xCA8A04,"JS",2},{"Consola JavaScript","jsconsola",0x854D0E,"{}",2},
     {"Nube","nube",0x0369A1,"(c)",2},{"Escritorio remoto","remoto",0x0E7490,"[>]",2},{"Radio","radio",0xB91C1C,"((o))",3},
     {"Alquimia","alquimia",0xEA580C,"Au",5},
-#ifndef __arm__
+#if !defined(__arm__) && !defined(__i386__)
     {"Néctar","nectar",0xD97706,"N>",5},
 #endif
 };
@@ -51,7 +51,7 @@ int z_hidden(const char *bin) { char h[400], k[24]; z_cfg_gets("ocultos", h, 400
 void z_set_hidden(const char *bin, int hide) { char h[400], o[420] = ""; z_cfg_gets("ocultos", h, 400); char *p = h; while (*p) { char *c = strchr(p, ','); if (c) *c = 0; if (*p && strcmp(p, bin)) { if (o[0]) strcat(o, ","); strcat(o, p); } if (!c) break; p = c + 1; } if (hide) { if (o[0]) strcat(o, ","); strcat(o, bin); } z_cfg_sets("ocultos", o); }
 static int z_iext(const char *p, const char *e) { return z_ends(p, e); }
 const char *z_app_for(const char *p) { if (z_iext(p, ".png") || z_iext(p, ".bmp") || z_iext(p, ".jpg") || z_iext(p, ".jpeg") || z_iext(p, ".gif")) return "viewer"; if (z_iext(p, ".wav") || z_iext(p, ".mp3")) return "player"; if (z_iext(p, ".avi")) return "video"; if (z_iext(p, ".zip") || z_iext(p, ".tar") || z_iext(p, ".gz") || z_iext(p, ".tgz")) return "alquimia"; if (z_iext(p, ".htm") || z_iext(p, ".html")) return "apps"; if (z_iext(p, ".zes") || z_iext(p, ".docx") || z_iext(p, ".odt") || z_iext(p, ".rtf")) return "escritor"; if (z_iext(p, ".xlsx") || z_iext(p, ".csv")) return "hoja"; if (z_iext(p, ".zdp")) return "diapos"; if (z_iext(p, ".pdf")) return "pdf";
-#ifndef __arm__
+#if !defined(__arm__) && !defined(__i386__)
     if (z_iext(p, ".exe")) return "nectar";
 #endif
     return "editor"; }

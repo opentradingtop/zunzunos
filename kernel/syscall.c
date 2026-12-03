@@ -136,7 +136,7 @@ u64 syscall_dispatch(regs_t *r) {
     case 118: return vmem_sys(a, b, c);
     case 120: thread_exit((int)a);   /* terminar solo este hilo */
     case 119:
-#ifdef __arm__
+#ifndef __x86_64__
         return E_NOSYS;
 #else
         if (a == 2) return cur->fsb; if (a == 3) return cur->gsb;

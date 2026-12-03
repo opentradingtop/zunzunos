@@ -3,6 +3,26 @@
 La cifra está en `user/lib/version.h` y sube con cada actualización que se graba en la memoria USB o se publica.
 Se ve en Acerca de y en la primera línea del registro de arranque (y por tanto en `DIAGNOST.TXT`).
 
+## 2.16 — 03/12/2026
+
+**Sistema de 32 bits para PC antiguos** (Asus Eee PC 701, 900, 900A, 901, 1000, 1000H, 1001, 1005, 1015, y PC con
+Pentium M, Celeron M o Atom N270/N280). La misma memoria USB sirve para los dos: el cargador mira el procesador y, si no
+tiene modo de 64 bits, arranca `ZUNZUN/KERNEL32.BIN` e `INITRD32.BIN` (docs/EEEPC.md).
+- Núcleo i686 propio (`kernel/i386`): paginación de dos niveles con páginas de 4 MB, temporizador del APIC local o, si
+  no lo hay, el PIT; hasta 1,5 GB de RAM. Los programas se compilan para Pentium M (SSE2). Faltan, de momento, el
+  Navegador JS, la Consola JavaScript y Néctar.
+- **Instalar** y **Actualizar** copian y conservan los dos sistemas; el arranque de un disco sigue funcionando en los
+  dos tipos de procesador.
+- **USB 1.1 (UHCI)**: teclados, ratones, hubs, impresoras y memorias de baja y plena velocidad en los chipsets Intel
+  ICH6/ICH7/NM10 y VIA (también sirve en PC de 64 bits con ICH8-ICH10, que antes no veían esos aparatos).
+- **Red por cable Atheros** de los Eee PC: L1c/L2c/L2c-b (AR8131, AR8132, AR8151, AR8152), L1e (AR8121/AR8113/AR8114)
+  y L2. Sin poder probarlas en QEMU: anotan su estado en el registro (DIAGNOST.TXT).
+- **Pantallas pequeñas** (1024x600 y 800x480): el cargador pide el modo del ancho del panel; con gráficas Intel GMA se
+  apaga el escalador del panel para que la imagen quede 1:1. Las ventanas que no caben se muestran reducidas, los
+  grupos del escritorio se juntan y la pantalla de inicio se adapta.
+- **Brillo** con las gráficas Intel GMA 900/950/3150 (Eee PC) y X3100/4500 (GM965, GM45).
+- Corregido: los volúmenes de NTFS con saltos de más de 2 GB entre fragmentos se leían mal en 32 bits.
+
 ## 2.15 — 01/12/2026
 
 Escritorio remoto, más fácil de poner en marcha:

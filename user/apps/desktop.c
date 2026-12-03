@@ -44,8 +44,12 @@ static void layout_narrow(int W, int by, int ty) { int HD = 18, y = ty + 4, per 
             if (fam_is_open(f)) { if (nic >= 160) return; IC[nic++] = (dic_t){f < z_nfams ? 0 : 1, k, 8 + (cnt % per) * IW, y + (cnt / per) * IH}; }
             cnt++; }
         if (cnt && fam_is_open(f)) y += ((cnt + per - 1) / per) * IH + 2; } }
-static void layout(int W, int by, int ty) { nic = 0; if (W < 640) { layout_narrow(W, by, ty); return; } int HD = 18 * S_, col = -1, row = 0, rows = MAX(1, (by - ty - 20 - HD) / IH);
-    for (int f = 0; f <= z_nfams; f++) { int any = 0; int n = f < z_nfams ? nvis : nde; for (int k = 0; k < n; k++) { if (f < z_nfams && z_apps[vis[k]].fam != f) continue; if (!any) { col++; row = 0; any = 1; IC[nic] = (dic_t){-1 - f, 0, 12 + col * IW, ty + 6, }; nic++; } else if (row >= rows) { col++; row = 0; } if (nic >= 160) return; if (fam_is_open(f)) IC[nic++] = (dic_t){f < z_nfams ? 0 : 1, k, 12 + col * IW, ty + 6 + HD + row * IH}; row++; } } }
+/* reserve: cada grupo cerrado guarda el sitio de sus iconos (no se mueve nada al abrir); si asi no caben en el ancho
+   (pantallas bajas como 1024x600), los cerrados ocupan una sola columna */
+static int layout_cols(int by, int ty, int reserve) { nic = 0; int HD = 18 * S_, col = -1, row = 0, rows = MAX(1, (by - ty - 20 - HD) / IH);
+    for (int f = 0; f <= z_nfams; f++) { int any = 0, op = fam_is_open(f); int n = f < z_nfams ? nvis : nde; for (int k = 0; k < n; k++) { if (f < z_nfams && z_apps[vis[k]].fam != f) continue; if (!any) { col++; row = 0; any = 1; IC[nic] = (dic_t){-1 - f, 0, 12 + col * IW, ty + 6, }; nic++; } else if (row >= rows && (reserve || op)) { col++; row = 0; } if (nic >= 160) return col; if (op) IC[nic++] = (dic_t){f < z_nfams ? 0 : 1, k, 12 + col * IW, ty + 6 + HD + row * IH}; if (reserve || op) row++; } }
+    return col; }
+static void layout(int W, int by, int ty) { nic = 0; if (W < 640) { layout_narrow(W, by, ty); return; } if (12 + (layout_cols(by, ty, 1) + 1) * IW > W) layout_cols(by, ty, 0); }
 static void draw_icon(zwin *w, int x, int y, u32 col, const char *sym, const char *n, int sel, int kind) { int cx = x + IW / 2 - 2; if (sel) g_round(w, x, y, IW - 4, IH - 4, 6, TH.acc); if (kind == 1) { g_round(w, cx - IS / 2, y + 6 + IS / 6, IS, IS * 5 / 6, IS / 10, col); g_rect(w, cx - IS / 2, y + 6 + IS / 12, IS / 2, IS / 6, col); } else if (kind == 2) { g_rect(w, cx - IS / 3, y + 6, IS * 2 / 3, IS, 0xF8FAFC); g_frame(w, cx - IS / 3, y + 6, IS * 2 / 3, IS, 0x94A3B8); for (int i = 0; i < 4; i++) g_rect(w, cx - IS / 4, y + 14 + i * IS / 5, IS / 2, 2, 0x94A3B8); } else { g_round(w, cx - IS / 2, y + 6, IS, IS, IS / 6, col); g_text(w, cx - g_textw(sym) / 2, y + 6 + IS / 2 - 8, sym, 0xFFFFFF); } char t[24]; strncpy0(t, n, NARROW ? 10 : 15); int tw = g_textw(t) * S_; T_(w, cx - tw / 2 + 1, y + IS + 11, t, 0); T_(w, cx - tw / 2, y + IS + 10, t, 0xFFFFFF); }
 static void draw_bg(void) { zwin *w = bg; int by = TH.panel_top ? w->h : w->h - PH, ty = TH.panel_top ? PH : 0; if (wall) draw_wall(w); else { g_grad(w, 0, 0, w->w, w->h, TH.d1, TH.d2); if (TH.motif) { for (int i = 0; i < 90; i++) g_circle(w, w->w - 80, w->h + 40, 40 + i * 6, TH.d2 + 0x030303 * (i & 3), 0); bird(w, w->w - 320, by - 200, 120, TH.acc, TH.ui_acc2); g_text2(w, w->w - 300, by - 110, "ZunzunOS", TH.ui_acc2, 3); } }
     if (TH.show_icons) { layout(w->w, by, ty); for (int i = 0; i < nic; i++) { dic_t *c = &IC[i]; if (c->kind < 0) { int f = -1 - c->kind; const char *h = f < z_nfams ? _(z_fams[f]) : _("Escritorio"); char t[28]; strncpy0(t, h, 14); int tx = c->x + 5, ty2 = c->y + 4 * S_; if (fam_is_open(f)) for (int k = 0; k < 5; k++) g_line(w, tx + k, ty2 + 2 + k, tx + 8 - k, ty2 + 2 + k, 0xE5E7EB); else for (int k = 0; k < 5; k++) g_line(w, tx + 1 + k, ty2 + k, tx + 1 + k, ty2 + 8 - k, 0xE5E7EB);
@@ -223,7 +227,7 @@ static void draw_lock(void) {
     u32 t[6]; z_time(t); char a[24], b[40]; z_fmt_time(t, h24, 0, a, 24); z_fmt_date(t, 1, b, 40);
     if (!sm || lst == L_WAIT) { ctext(w, cx + 2, 42, a, 0, 4); ctext(w, cx, 40, a, 0xFFFFFF, 4); ctext(w, cx + 1, 111, b, 0, 1); ctext(w, cx, 110, b, 0xE5E7EB, 1); }
     if (lst == L_PICK || lst == L_CONT) {
-        if (sm) { g_round(w, cx - 236, 6, 472, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); }
+        if (sm) { g_round(w, 6, 6, w->w - 12, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); }
         else { g_round(w, cx - 250, cy - 170, 500, 330, 14, TH.panel1); ctext(w, cx, cy - 145, _(lst == L_PICK ? "¿Quién va a usar el equipo?" : "Pantalla bloqueada"), 0xFFFFFF, 1); if (lst == L_PICK) ctext(w, cx, cy + 130, _("Flechas o Tab para elegir, Intro para entrar"), 0x9CA3AF, 1); }
         if (lst == L_CONT) { lbtn(w, cx - 100, cy - 40, 200, 80, _("Continuar"), TH.acc); }
         else for (int k = 0; k < 2; k++) { int x, y, cs; card_xy(k, &x, &y, &cs); if (k == lsel) g_round(w, x - 5, y - 5, cs + 10, cs + 10, 15, 0xFFFFFF); g_round(w, x, y, cs, cs, 12, k ? TH.panel2 : TH.acc); { u32 ic = k ? TH.panel2 : TH.acc; g_circle(w, x + 100, y + 70, 40, 0xFFFFFF, 1); g_circle(w, x + 100, y + 58, 14, ic, 1); g_round(w, x + 78, y + 76, 44, 22, 10, ic); if (!k) { g_circle(w, x + 128, y + 96, 11, TH.ui_acc2, 1); g_text(w, x + 125, y + 89, "*", 0xFFFFFF); } }
@@ -231,7 +235,7 @@ static void draw_lock(void) {
     } else if (lst == L_WAIT) { int y = sm ? (int)w->h - 130 : cy - 60; g_round(w, cx - (sm ? 230 : 250), y, sm ? 460 : 500, 120, 14, TH.panel1); ctext(w, cx, y + 52, _("Esperando la memoria del sistema..."), 0xFFFFFF, 1); }
     else {
         int pcx = pin_cx(), dy = sm ? 100 : cy - 150, my = sm ? 150 : cy + 166;
-        if (sm) { g_round(w, cx - 236, 6, 472, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(ltitle()), 0xFFFFFF, 1); }
+        if (sm) { g_round(w, 6, 6, w->w - 12, w->h - 12, 14, TH.panel1); ctext(w, cx, 18, _(ltitle()), 0xFFFFFF, 1); }
         else { g_round(w, cx - 200, cy - 230, 400, 470, 14, TH.panel1); ctext(w, cx, cy - 205, _(ltitle()), 0xFFFFFF, 1); }
         for (int i = 0; i < 4; i++) g_circle(w, pcx - 54 + i * 36, dy, 10, 0xFFFFFF, i < (int)strlen(pin));
         static const char *KP[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Borrar", "0", "Volver"};

@@ -74,7 +74,7 @@ int sess_path(char *p, int write) {
         const char *r = t + 5;
         if (under(r, "ZUNZUN-PUNTOS")) return E_ACCES;
         if (under(r, "DIAGNOST.TXT")) { strcpy(p, t); return 0; }
-        if (under(r, "PROGRAMAS") || under(r, "EFI") || under(r, "LEEME.TXT") || under(r, "ZUNZUN/KERNEL.BIN") || under(r, "ZUNZUN/INITRD.BIN")) { strcpy(p, t); return write ? E_ROFS : 0; }
+        if (under(r, "PROGRAMAS") || under(r, "EFI") || under(r, "LEEME.TXT") || under(r, "ZUNZUN/KERNEL.BIN") || under(r, "ZUNZUN/INITRD.BIN") || under(r, "ZUNZUN/KERNEL32.BIN") || under(r, "ZUNZUN/INITRD32.BIN")) { strcpy(p, t); return write ? E_ROFS : 0; }
         char o[256]; if (snprintf(o, 256, HOME "/%s", r) >= 256) return E_INVAL; strcpy(p, o); return 0;
     }
     /* /rd: solo lectura salvo /rd/tmp */

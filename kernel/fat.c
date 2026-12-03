@@ -86,7 +86,7 @@ static void short_to(const u8 *e, char *o) {
 }
 /* iterador: devuelve 1 si hay entrada, 0 al final */
 static int dnext(fs_t *f, u32 dir, u32 *idx, dpos_t *p, ent_t *e) {
-    u8 s[4096]; u16 lfn[260]; int have = 0, maxl = 0; u32 start = 0; u64 cached = ~0UL;
+    u8 s[4096]; u16 lfn[260]; int have = 0, maxl = 0; u32 start = 0; u64 cached = ~0ULL;
     for (;; (*idx)++) {
         u64 lba; u32 off;
         if (dloc(f, dir, *idx, &lba, &off, p, 0)) return 0;
@@ -333,7 +333,7 @@ int fat_probe(blkdev_t *d, const char *name) {
     }
     if (f->freec < 0 && cl <= 70000) { f->freec = 0; for (u32 c = 2; c < cl + 2; c++) if (!fat_get(f, c)) f->freec++; }
     char tp[8]; snprintf(tp, 8, "fat%u", f->type);
-    ent_t *e = kmalloc(sizeof *e); int sys = !walk(f, "ZUNZUN/KERNEL.BIN", e, 0, 0);
+    ent_t *e = kmalloc(sizeof *e); int sys = !walk(f, "ZUNZUN/KERNEL.BIN", e, 0, 0) || !walk(f, "ZUNZUN/KERNEL32.BIN", e, 0, 0);
 #ifdef __arm__
     if (!sys) sys = !walk(f, "kernel7.img", e, 0, 0) && !walk(f, "ZUNZUN", e, 0, 0);   /* tarjeta SD de la Raspberry Pi */
 #endif

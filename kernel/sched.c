@@ -37,7 +37,7 @@ void schedule(void) {
         tss_set_rsp0(n->kstack_top);
         u64 c = n->proc ? n->proc->cr3 : kernel_cr3;
         if (c != cur_cr3) { write_cr3(c); cur_cr3 = c; }
-#ifndef __arm__
+#ifdef __x86_64__
         /* hilos con bases FS/GS propias (Nectar): se guardan los selectores y se ponen las bases del siguiente */
         if (p->segs) { __asm__ volatile("mov %%fs, %0" : "=r"(p->fss)); __asm__ volatile("mov %%gs, %0" : "=r"(p->gss)); }
         if (p->segs || n->segs) {
@@ -82,7 +82,7 @@ void mutex_unlock(mutex_t *m) { u64 f = irq_save(); if (--m->depth == 0) m->owne
 
 task_t *kthread(const char *name, void (*fn)(void *), void *arg) {
     task_t *t = task_new(name);
-#ifdef __arm__
+#if defined(__arm__) || defined(__i386__)
     arch_kthread_init(t, fn, arg);
 #else
     u64 *s = (u64 *)t->kstack_top;
@@ -125,7 +125,7 @@ static task_t *user_task(proc_t *p, const char *name, u64 rip, u64 rsp, u64 rdi)
     task_t *t = task_new(name);
     if (!t) return 0;
     t->proc = p;
-#ifdef __arm__
+#if defined(__arm__) || defined(__i386__)
     arch_user_init(t, rip, rsp, rdi);
 #else
     regs_t *r = (regs_t *)(t->kstack_top - sizeof(regs_t));

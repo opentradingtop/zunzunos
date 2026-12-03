@@ -1,7 +1,9 @@
 /* Drivers de red: e1000/e1000e, RTL8139, RTL8168/8169 y virtio-net */
 #include "kernel.h"
 static int ndev;
-static netdev_t *mk(const char *kind, void *priv) { netdev_t *n = kzalloc(sizeof *n); snprintf(n->name, 8, "eth%d", ndev++); n->kind = kind; n->priv = priv; return n; }
+netdev_t *netdrv_new(const char *kind, void *priv);
+#define mk netdrv_new
+netdev_t *netdrv_new(const char *kind, void *priv) { netdev_t *n = kzalloc(sizeof *n); snprintf(n->name, 8, "eth%d", ndev++); n->kind = kind; n->priv = priv; return n; }
 #define BUFSZ 2048
 /* ===== e1000 ===== */
 typedef struct { u64 addr; u16 len, csum; u8 st, err; u16 sp; } PACKED rxd_t;
@@ -190,5 +192,6 @@ void netdrv_init(void) {
         else if (p->vendor == 0x10EC && p->device == 0x8139) r39_init(p);
         else if (p->vendor == 0x10EC && (p->device == 0x8168 || p->device == 0x8169 || p->device == 0x8136)) r69_init(p);
         else if (p->vendor == 0x1AF4 && p->device == 0x1000) vn_init(p);
+        else if (p->vendor == 0x1969 && p->cls == 2) { extern void atheros_probe(pci_t *); atheros_probe(p); }   /* Asus Eee PC: kernel/atheros.c */
     }
 }

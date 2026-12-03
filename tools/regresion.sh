@@ -72,4 +72,10 @@ else ok "escritorio remoto en Debian: sin Docker (o sin la imagen zzremoto-debia
 ok "raspberry pi 2 (QEMU raspi2b): arranque, tactil, teclado en pantalla, calibracion, tarjeta SD, teclado y red USB"; make pi >/dev/null 2>&1 || echo "FALLO: make pi"
 mkdir -p "$S/r-pi/fw"; for f in bootcode.bin start.elf fixup.dat; do echo "solo para QEMU" > "$S/r-pi/fw/$f"; done
 python3 -I tools/mkpi.py sd build/pi/kernel7.img "$S/r-pi/fw" "$K/pi-sd.img" 268435456 >/dev/null && python3 -I tools/pi_test.py "$S/r-pi" --sd "$K/pi-sd.img" --usb 2>&1 | filt
+ok "32 bits (Atom N270 en QEMU): instalar, arrancar el disco en 32 y 64 bits, actualizar; programas; USB 1.1; pantalla de 1024x600"; make i386 >/dev/null 2>&1 || echo "FALLO: make i386"
+make usb-img DISK_BYTES=4026531840 >/dev/null 2>&1 && python3 -I tools/i386_test.py "$S/r-i386" 2>&1 | grep -E "FALLO|falta|PANICO|fallo de pagina|excepcion"
+cp build/zunzun.img "$K/z64.img"; make i386-img >/dev/null 2>&1 && cp build/i386/zunzun.img build/zunzun.img && ZZ_I386=1 python3 -I tools/gui_test.py "$S/r-gui32" bios "-cpu n270 -nic user,model=e1000 -audiodev none,id=au -device intel-hda -device hda-output,audiodev=au" 2>&1 | filt; cp "$K/z64.img" build/zunzun.img
+cp build/i386/zunzun.img "$K/u32.img"; truncate -s 64m "$K/u11.img"; python3 -I tools/vm.py --mode bios --img "$K/u32.img" --out "$S/r-uhci" --timeout 60 --port 4706 --qemu "-cpu n270 -device piix3-usb-uhci,id=u -device usb-kbd,bus=u.0 -device usb-mouse,bus=u.0 -drive if=none,id=m,format=raw,file=$K/u11.img -device usb-storage,bus=u.0,drive=m" 'wait:escritorio listo' 'sleep:6' 'exit:3' >/dev/null 2>&1
+for w in "HID teclado" "HID puntero" "hub dir" "almacenamiento dir"; do grep -q "uhci.*$w" "$S/r-uhci/serial-bios.log" || echo "FALLO: uhci sin $w"; done
+python3 -I tools/vm.py --mode bios --img "$K/u32.img" --out "$S/r-600" --timeout 60 --port 4701 --size 1024,600 --vga VGA,vgamem_mb=32,xres=1024,yres=600 --qemu "-cpu n270" 'wait:escritorio listo' 'sleep:1' 'click:500,300' 'sleep:2' 'shot:escritorio' 'exit:3' >/dev/null 2>&1; grep -q "wm: 1024x600" "$S/r-600/serial-bios.log" || echo "FALLO: pantalla de 1024x600"
 ok "fin"

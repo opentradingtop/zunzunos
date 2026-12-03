@@ -89,30 +89,78 @@ typedef struct { u32 *fat; u32 cap, next, cs; const fatl *f; const char *d; u64 
 static u64 cl_lba(ib_t *b, u32 c) { return b->base + b->f->data + (u64)(c - 2) * b->f->spc; }
 static u32 ialloc(ib_t *b, const void *data, u32 len) { u32 n = MAX((len + b->cs - 1) / b->cs, 1U), first = b->next; if (first + n > b->cap) { b->err = -28; return first; } for (u32 c = first; c < first + n; c++) b->fat[c] = c + 1 == first + n ? 0x0FFFFFFF : c + 1; b->next += n; u32 secs = (len + b->f->ss - 1) / b->f->ss; u8 *t = malloc(n * b->cs); memset(t, 0, n * b->cs); memcpy(t, data, len); (void)secs; int e = wr(b->d, cl_lba(b, first), (u64)n * b->f->spc, t, b->f->ss); if (e) b->err = e; free(t); return first; }
 static void dent(ib_t *b, u8 *e, const char *n83, u8 attr, u32 cl, u32 size) { memcpy(e, n83, 11); e[11] = attr; *(u16 *)(e + 14) = b->tt; *(u16 *)(e + 16) = b->dd; *(u16 *)(e + 18) = b->dd; *(u16 *)(e + 20) = cl >> 16; *(u16 *)(e + 22) = b->tt; *(u16 *)(e + 24) = b->dd; *(u16 *)(e + 26) = cl; *(u32 *)(e + 28) = size; }
+/* Los dos sistemas van en la misma memoria: el de 64 bits (ZUNZUN/KERNEL.BIN e INITRD.BIN, con su sitio en el byte 520 del
+   cargador) y el de 32 bits (KERNEL32.BIN e INITRD32.BIN, byte 536), que el cargador BIOS elige en los PC sin 64 bits.
+   El sistema que funciona tiene los suyos en /rd/inst; los del otro se toman de la memoria de arranque (/sys). */
+#ifdef __i386__
+#define OWN_K "/rd/inst/KERNEL32.BIN"
+#define OWN_I "/rd/inst/INITRD32.BIN"
+#define OTH_K "/sys/ZUNZUN/KERNEL.BIN"
+#define OTH_I "/sys/ZUNZUN/INITRD.BIN"
+#define OWN_E "/sys/EFI/BOOT/BOOTX64.EFI"
+#else
+#define OWN_K "/rd/inst/KERNEL.BIN"
+#define OWN_I "/rd/inst/INITRD.BIN"
+#define OTH_K "/sys/ZUNZUN/KERNEL32.BIN"
+#define OTH_I "/sys/ZUNZUN/INITRD32.BIN"
+#define OWN_E "/rd/inst/BOOTX64.EFI"
+#endif
+static int k_is32(const u8 *k) { return !memcmp(k, "ZUNKERN1", 8) && !*(const u32 *)(k + 12); }   /* entrada de 32 bits: la mitad alta es 0 */
 int dk_install(const char *disk, u64 total, u32 ss, dk_cb cb) {
-    if (ss != 512) return -22; long kl, il, el, bl, ll; msg(cb, 2, "Preparando archivos..."); u8 *K = z_readfile("/rd/inst/KERNEL.BIN", &kl), *I = z_readfile("/rd/inst/INITRD.BIN", &il), *E = z_readfile("/rd/inst/BOOTX64.EFI", &el), *B = z_readfile("/rd/inst/boot.bin", &bl), *L = z_readfile("/rd/inst/LEEME.TXT", &ll); if (!K || !I || !E || !B || !L) return -2;
+    if (ss != 512) return -22; long kl = 0, il = 0, k3l = 0, i3l = 0, el = 0, bl, ll; msg(cb, 2, "Preparando archivos...");
+#ifdef __i386__
+    u8 *K3 = z_readfile(OWN_K, &k3l), *I3 = z_readfile(OWN_I, &i3l), *K = z_readfile(OTH_K, &kl), *I = z_readfile(OTH_I, &il);
+#else
+    u8 *K = z_readfile(OWN_K, &kl), *I = z_readfile(OWN_I, &il), *K3 = z_readfile(OTH_K, &k3l), *I3 = z_readfile(OTH_I, &i3l);
+#endif
+    u8 *E = z_readfile(OWN_E, &el), *B = z_readfile("/rd/inst/boot.bin", &bl), *L = z_readfile("/rd/inst/LEEME.TXT", &ll);
+    if (!K || !I) { free(K); free(I); K = I = 0; } if (!K3 || !I3) { free(K3); free(I3); K3 = I3 = 0; } if (!K) { free(E); E = 0; }
+    if ((!K && !K3) || !B || !L) return -2;
     u64 st = 2048, n = MIN(total - st, 0xFFFFFFFFULL); fatl f; int e = fat_layout(n, ss, 32, &f); if (e) return e; if (bl > 2047 * 512) return -22;
     msg(cb, 5, "Borrando el inicio y el final del disco..."); if ((e = zeros(disk, 0, 2048, ss)) || (e = zeros(disk, total - 64, 64, ss))) return e; msg(cb, 10, "Creando el sistema de archivos..."); if ((e = fat_mk(disk, st, &f, "ZUNZUN", st, 0))) return e;
-    ib_t b; memset(&b, 0, sizeof b); b.f = &f; b.d = disk; b.base = st; b.cs = f.spc * ss; b.cap = MIN(f.ncl + 2, (u32)(24ULL << 20) / b.cs + 64); b.fat = calloc(b.cap, 4); b.next = 3; b.fat[0] = 0x0FFFFFF8; b.fat[1] = 0x0FFFFFFF; b.fat[2] = 0x0FFFFFFF; u32 t[6]; z_time(t); b.dd = (t[5] - 1980) << 9 | t[4] << 5 | t[3]; b.tt = t[2] << 11 | t[1] << 5;
-    msg(cb, 25, "Copiando el kernel..."); u32 ck = ialloc(&b, K, kl); msg(cb, 40, "Copiando los programas..."); u32 ci = ialloc(&b, I, il); msg(cb, 60, "Copiando el cargador UEFI..."); u32 ce = ialloc(&b, E, el), cl = ialloc(&b, L, ll);
-    u8 *dir = calloc(1, b.cs); u32 zz = b.next; dent(&b, dir, ".          ", 0x10, zz, 0); dent(&b, dir + 32, "..         ", 0x10, 0, 0); dent(&b, dir + 64, "KERNEL  BIN", 5, ck, kl); dent(&b, dir + 96, "INITRD  BIN", 5, ci, il); ialloc(&b, dir, b.cs);
-    memset(dir, 0, b.cs); u32 ef = b.next, bt = ef + 1; dent(&b, dir, ".          ", 0x10, ef, 0); dent(&b, dir + 32, "..         ", 0x10, 0, 0); dent(&b, dir + 64, "BOOT       ", 0x10, bt, 0); ialloc(&b, dir, b.cs);
-    memset(dir, 0, b.cs); dent(&b, dir, ".          ", 0x10, bt, 0); dent(&b, dir + 32, "..         ", 0x10, ef, 0); dent(&b, dir + 64, "BOOTX64 EFI", 0x20, ce, el); ialloc(&b, dir, b.cs);
-    memset(dir, 0, b.cs); char l[11]; label11(l, "ZUNZUN"); memcpy(dir, l, 11); dir[11] = 8; dent(&b, dir + 32, "EFI        ", 0x10, ef, 0); dent(&b, dir + 64, "ZUNZUN     ", 0x10, zz, 0); dent(&b, dir + 96, "LEEME   TXT", 0x20, cl, ll); if (!e) e = wr(disk, cl_lba(&b, 2), f.spc, dir, ss); free(dir); if (b.err) return b.err; if (e) return e;
+    ib_t b; memset(&b, 0, sizeof b); b.f = &f; b.d = disk; b.base = st; b.cs = f.spc * ss; b.cap = MIN(f.ncl + 2, (u32)(64ULL << 20) / b.cs + 64); b.fat = calloc(b.cap, 4); b.next = 3; b.fat[0] = 0x0FFFFFF8; b.fat[1] = 0x0FFFFFFF; b.fat[2] = 0x0FFFFFFF; u32 t[6]; z_time(t); b.dd = (t[5] - 1980) << 9 | t[4] << 5 | t[3]; b.tt = t[2] << 11 | t[1] << 5;
+    u32 ck = 0, ci = 0, ck3 = 0, ci3 = 0, ce = 0;
+    msg(cb, 20, "Copiando el kernel..."); if (K) ck = ialloc(&b, K, kl); if (K3) ck3 = ialloc(&b, K3, k3l);
+    msg(cb, 35, "Copiando los programas..."); if (I) ci = ialloc(&b, I, il); if (I3) ci3 = ialloc(&b, I3, i3l);
+    msg(cb, 60, "Copiando el cargador UEFI..."); if (E) ce = ialloc(&b, E, el); u32 cl = ialloc(&b, L, ll);
+    u8 *dir = calloc(1, b.cs); u32 zz = b.next; int de = 64; dent(&b, dir, ".          ", 0x10, zz, 0); dent(&b, dir + 32, "..         ", 0x10, 0, 0);
+    if (K) { dent(&b, dir + de, "KERNEL  BIN", 5, ck, kl); dent(&b, dir + de + 32, "INITRD  BIN", 5, ci, il); de += 64; }
+    if (K3) { dent(&b, dir + de, "KERNEL32BIN", 5, ck3, k3l); dent(&b, dir + de + 32, "INITRD32BIN", 5, ci3, i3l); de += 64; }
+    ialloc(&b, dir, b.cs);
+    u32 ef = 0; if (E) { memset(dir, 0, b.cs); ef = b.next; u32 bt = ef + 1; dent(&b, dir, ".          ", 0x10, ef, 0); dent(&b, dir + 32, "..         ", 0x10, 0, 0); dent(&b, dir + 64, "BOOT       ", 0x10, bt, 0); ialloc(&b, dir, b.cs);
+        memset(dir, 0, b.cs); dent(&b, dir, ".          ", 0x10, bt, 0); dent(&b, dir + 32, "..         ", 0x10, ef, 0); dent(&b, dir + 64, "BOOTX64 EFI", 0x20, ce, el); ialloc(&b, dir, b.cs); }
+    memset(dir, 0, b.cs); char l[11]; label11(l, "ZUNZUN"); memcpy(dir, l, 11); dir[11] = 8; de = 32; if (E) { dent(&b, dir + de, "EFI        ", 0x10, ef, 0); de += 32; } dent(&b, dir + de, "ZUNZUN     ", 0x10, zz, 0); dent(&b, dir + de + 32, "LEEME   TXT", 0x20, cl, ll); if (!e) e = wr(disk, cl_lba(&b, 2), f.spc, dir, ss); free(dir); if (b.err) return b.err; if (e) return e;
     msg(cb, 75, "Escribiendo la tabla FAT..."); u32 fs = (b.next * 4 + ss - 1) / ss; u8 *q = calloc(fs, ss); memcpy(q, b.fat, b.next * 4); e = wr(disk, st + f.rs, fs, q, ss); if (!e) e = wr(disk, st + f.rs + f.fz, fs, q, ss); free(q); if (e) return e;
     u8 *fi = calloc(1, ss); *(u32 *)fi = 0x41615252; *(u32 *)(fi + 484) = 0x61417272; *(u32 *)(fi + 488) = f.ncl - (b.next - 2); *(u32 *)(fi + 492) = b.next; fi[510] = 0x55; fi[511] = 0xAA; z_disk_write(disk, st + 1, 1, fi); z_disk_write(disk, st + 7, 1, fi); free(fi);
-    msg(cb, 85, "Comprobando lo escrito..."); for (int w = 0; w < 2; w++) { u8 *src = w ? I : K; long len = w ? il : kl; u32 c0 = w ? ci : ck; u64 secs = (len + 511) / 512; u8 *r = malloc(secs * 512); long off = 0; u64 lba = cl_lba(&b, c0); while (off < (long)(secs * 512)) { int c = MIN((secs * 512 - off) / 512, 256ULL); if ((e = z_disk_read(disk, lba, c, r + off))) break; off += c * 512LL; lba += c; } if (!e && memcmp(src, r, len)) e = -5; free(r); if (e) return e; }
-    msg(cb, 92, "Instalando el arranque..."); u32 secs = (bl + 511) / 512; u8 *bb = calloc(MAX(secs, 2U), 512); memcpy(bb, B, bl); if (memcmp(bb + 512, "ZZBOOT01", 8)) { free(bb); return -22; } ((u32 *)(bb + 520))[0] = cl_lba(&b, ck); ((u32 *)(bb + 520))[1] = (kl + 511) / 512; ((u32 *)(bb + 520))[2] = cl_lba(&b, ci); ((u32 *)(bb + 520))[3] = (il + 511) / 512; *(u32 *)(bb + 440) = serial(); pentry(bb + 446, 1, 0x0C, st, n); bb[510] = 0x55; bb[511] = 0xAA;
-    e = wr(disk, 1, secs - 1, bb + 512, ss); if (!e) e = z_disk_write(disk, 0, 1, bb); free(bb); free(b.fat); z_sync(); if (!e) { z_disk_rescan(disk); char mn[24], dst[60]; snprintf(mn, 24, "%sp1", disk); z_set_ro(mn, 0); snprintf(dst, 60, "/%s/PROGRAMAS", mn); zdirent de; if (!z_stat("/sys/PROGRAMAS", &de)) { msg(cb, 96, "Copiando apps web..."); z_mkdir(dst); char a[360], c[360]; for (int i = 0; !z_readdir("/sys/PROGRAMAS", i, &de); i++) if (!de.is_dir) { snprintf(a, 360, "/sys/PROGRAMAS/%s", de.name); snprintf(c, 360, "%s/%s", dst, de.name); long l; char *dt = z_readfile(a, &l); if (dt) { z_writefile(c, dt, l); free(dt); } } } z_set_ro(mn, 1); } msg(cb, 100, e ? "Error" : "Instalado"); return e;
+    msg(cb, 85, "Comprobando lo escrito..."); for (int w = 0; w < 4; w++) { u8 *src = w == 0 ? K : w == 1 ? I : w == 2 ? K3 : I3; long len = w == 0 ? kl : w == 1 ? il : w == 2 ? k3l : i3l; u32 c0 = w == 0 ? ck : w == 1 ? ci : w == 2 ? ck3 : ci3; if (!src) continue; u64 secs = (len + 511) / 512; u8 *r = malloc(secs * 512); long off = 0; u64 lba = cl_lba(&b, c0); while (off < (long)(secs * 512)) { int c = MIN((secs * 512 - off) / 512, 256ULL); if ((e = z_disk_read(disk, lba, c, r + off))) break; off += c * 512LL; lba += c; } if (!e && memcmp(src, r, len)) e = -5; free(r); if (e) return e; }
+    msg(cb, 92, "Instalando el arranque..."); u32 secs = (bl + 511) / 512; u8 *bb = calloc(MAX(secs, 2U), 512); memcpy(bb, B, bl); if (memcmp(bb + 512, "ZZBOOT01", 8)) { free(bb); return -22; }
+    if (K) { u32 *o = (u32 *)(bb + 520); o[0] = cl_lba(&b, ck); o[1] = (kl + 511) / 512; o[2] = cl_lba(&b, ci); o[3] = (il + 511) / 512; }
+    if (K3) { u32 *o = (u32 *)(bb + 536); o[0] = cl_lba(&b, ck3); o[1] = (k3l + 511) / 512; o[2] = cl_lba(&b, ci3); o[3] = (i3l + 511) / 512; }
+    *(u32 *)(bb + 440) = serial(); pentry(bb + 446, 1, 0x0C, st, n); bb[510] = 0x55; bb[511] = 0xAA;
+    e = wr(disk, 1, secs - 1, bb + 512, ss); if (!e) e = z_disk_write(disk, 0, 1, bb); free(bb); free(b.fat); free(K); free(I); free(K3); free(I3); free(E); free(B); free(L); z_sync(); if (!e) { z_disk_rescan(disk); char mn[24], dst[60]; snprintf(mn, 24, "%sp1", disk); z_set_ro(mn, 0); snprintf(dst, 60, "/%s/PROGRAMAS", mn); zdirent de; if (!z_stat("/sys/PROGRAMAS", &de)) { msg(cb, 96, "Copiando apps web..."); z_mkdir(dst); char a[360], c[360]; for (int i = 0; !z_readdir("/sys/PROGRAMAS", i, &de); i++) if (!de.is_dir) { snprintf(a, 360, "/sys/PROGRAMAS/%s", de.name); snprintf(c, 360, "%s/%s", dst, de.name); long l; char *dt = z_readfile(a, &l); if (dt) { z_writefile(c, dt, l); free(dt); } } } z_set_ro(mn, 1); } msg(cb, 100, e ? "Error" : "Instalado"); return e;
 }
 /* Sustituye kernel, programas y cargador UEFI de forma segura: primero se escriben y
  * comprueban copias nuevas, luego se apunta el arranque a ellas y al final se renombran. */
 void dk_root(const char *d, char *o) { strncpy0(o, d, 16); char *p = strrchr(o, 'p'); if (p && p > o && isdigit(p[1]) && isdigit(p[-1])) *p = 0; }
 static int put_contig(const char *disk, u64 start, const char *path, const u8 *d, long n, u64 *lba) { z_unlink(path); int e = z_fat_contig(path, n, lba); if (e) return e; int f = z_open(path, O_WRITE); if (f < 0) return f; long w = z_write(f, d, n); z_close(f); z_sync(); if (w != n) return -5; u64 s = (n + 511) / 512; u8 *r = malloc(s * 512); u64 off = 0; while (off < s && !e) { int c = MIN(s - off, 256ULL); e = z_disk_read(disk, start + *lba + off, c, r + off * 512); off += c; } if (!e && memcmp(r, d, n)) e = -5; free(r); return e; }
+/* campos del otro sistema que ya estaba en el disco: se conservan si sus archivos siguen ahi con el mismo tamano */
+static int fields_ok(const char *mn, int is32, const u32 *o) { char p[80]; zdirent d; if (!o[0] || !o[1] || !o[2] || !o[3]) return 0; snprintf(p, 80, "/%s/ZUNZUN/%s", mn, is32 ? "KERNEL32.BIN" : "KERNEL.BIN"); if (z_stat(p, &d) || (d.size + 511) / 512 != o[1]) return 0; snprintf(p, 80, "/%s/ZUNZUN/%s", mn, is32 ? "INITRD32.BIN" : "INITRD.BIN"); return !z_stat(p, &d) && (d.size + 511) / 512 == o[3]; }
 int dk_update_system(const char *mn, const char *dev, const char *kp, const char *ip, const char *ep, const char *bp, dk_cb cb) {
     char disk[16], p[80], q[80]; dk_root(dev, disk); zpart pt[16]; int np = z_parts(disk, pt, 16); u64 start = 0; int found = 0; for (int i = 0; i < np; i++) if (!strcmp(pt[i].name, dev)) { start = pt[i].start; found = 1; } if (!found) return -22; u8 *s1 = malloc(512); int e = z_disk_read(disk, 1, 1, s1); if (e || memcmp(s1, "ZZBOOT01", 8)) { free(s1); return e ? e : -22; }
     long kl, il, el = 0, bl = 0; msg(cb, 5, "Leyendo el sistema nuevo..."); u8 *K = z_readfile(kp, &kl), *I = z_readfile(ip, &il), *E = ep ? z_readfile(ep, &el) : 0, *B = bp ? z_readfile(bp, &bl) : 0; if (!K || !I || memcmp(K, "ZUNKERN1", 8) || memcmp(I, "ZRD1", 4)) { free(s1); return -22; } u64 kb, ib;
-    z_set_ro(mn, 0); snprintf(p, 80, "/%s/ZUNZUN/KERNEL.NEW", mn); msg(cb, 20, "Escribiendo el kernel..."); if ((e = put_contig(disk, start, p, K, kl, &kb))) return e; snprintf(p, 80, "/%s/ZUNZUN/INITRD.NEW", mn); msg(cb, 40, "Escribiendo los programas..."); if ((e = put_contig(disk, start, p, I, il, &ib))) return e; msg(cb, 65, "Actualizando el arranque...");
-    u32 f[4] = {(u32)(start + kb), (u32)((kl + 511) / 512), (u32)(start + ib), (u32)((il + 511) / 512)}; if (B && bl > 520 && !memcmp(B + 512, "ZZBOOT01", 8)) { u32 secs = (bl + 511) / 512; u8 *b = calloc(MAX(secs, 2U), 512); memcpy(b, B, bl); memcpy(b + 520, f, 16); e = wr(disk, 1, secs - 1, b + 512, 512); u8 *m = malloc(512); if (!e) e = z_disk_read(disk, 0, 1, m); if (!e) { memcpy(m, b, 440); e = z_disk_write(disk, 0, 1, m); } free(m); free(b); } else { memcpy(s1 + 8, f, 16); e = z_disk_write(disk, 1, 1, s1); } free(s1); if (e) return e; z_sync(); msg(cb, 80, "Activando...");
-    snprintf(p, 80, "/%s/ZUNZUN/KERNEL.BIN", mn); z_unlink(p); snprintf(q, 80, "/%s/ZUNZUN/KERNEL.NEW", mn); if ((e = z_rename(q, p))) return e; snprintf(p, 80, "/%s/ZUNZUN/INITRD.BIN", mn); z_unlink(p); snprintf(q, 80, "/%s/ZUNZUN/INITRD.NEW", mn); if ((e = z_rename(q, p))) return e; if (E) { snprintf(q, 80, "/%s/EFI/BOOT/BOOTX64.NEW", mn); if (!(e = z_writefile(q, E, el))) { snprintf(p, 80, "/%s/EFI/BOOT/BOOTX64.EFI", mn); z_unlink(p); e = z_rename(q, p); } } free(K); free(I); free(E); free(B); z_sync(); msg(cb, 100, e ? "Error" : "Sistema actualizado"); return e;
+    int a32 = k_is32(K), fo = a32 ? 536 : 520, oo = a32 ? 520 : 536; const char *kn = a32 ? "KERNEL32" : "KERNEL", *in = a32 ? "INITRD32" : "INITRD"; if (a32) { free(E); E = 0; }
+    u32 of[4]; memcpy(of, s1 + oo - 512, 16); if (!fields_ok(mn, !a32, of)) memset(of, 0, 16);
+    z_set_ro(mn, 0); snprintf(p, 80, "/%s/ZUNZUN/%s.NEW", mn, kn); msg(cb, 20, "Escribiendo el kernel..."); if ((e = put_contig(disk, start, p, K, kl, &kb))) return e; snprintf(p, 80, "/%s/ZUNZUN/%s.NEW", mn, in); msg(cb, 40, "Escribiendo los programas..."); if ((e = put_contig(disk, start, p, I, il, &ib))) return e; msg(cb, 65, "Actualizando el arranque...");
+    u32 f[4] = {(u32)(start + kb), (u32)((kl + 511) / 512), (u32)(start + ib), (u32)((il + 511) / 512)}; if (B && bl > 552 && !memcmp(B + 512, "ZZBOOT01", 8)) { u32 secs = (bl + 511) / 512; u8 *b = calloc(MAX(secs, 2U), 512); memcpy(b, B, bl); memcpy(b + fo, f, 16); memcpy(b + oo, of, 16); e = wr(disk, 1, secs - 1, b + 512, 512); u8 *m = malloc(512); if (!e) e = z_disk_read(disk, 0, 1, m); if (!e) { memcpy(m, b, 440); e = z_disk_write(disk, 0, 1, m); } free(m); free(b); } else { memcpy(s1 + fo - 512, f, 16); e = z_disk_write(disk, 1, 1, s1); } free(s1); if (e) return e; z_sync(); msg(cb, 80, "Activando...");
+    snprintf(p, 80, "/%s/ZUNZUN/%s.BIN", mn, kn); z_unlink(p); snprintf(q, 80, "/%s/ZUNZUN/%s.NEW", mn, kn); if ((e = z_rename(q, p))) return e; snprintf(p, 80, "/%s/ZUNZUN/%s.BIN", mn, in); z_unlink(p); snprintf(q, 80, "/%s/ZUNZUN/%s.NEW", mn, in); if ((e = z_rename(q, p))) return e; if (E) { snprintf(q, 80, "/%s/EFI/BOOT/BOOTX64.NEW", mn); if (!(e = z_writefile(q, E, el))) { snprintf(p, 80, "/%s/EFI/BOOT/BOOTX64.EFI", mn); z_unlink(p); e = z_rename(q, p); } } free(K); free(I); free(E); free(B); z_sync(); msg(cb, 100, e ? "Error" : "Sistema actualizado"); return e;
+}
+/* actualiza el sistema que funciona y, si la memoria de arranque lleva el de la otra arquitectura, tambien ese */
+int dk_update_all(const char *mn, const char *dev, dk_cb cb) {
+    int e = dk_update_system(mn, dev, OWN_K, OWN_I, OWN_E, "/rd/inst/boot.bin", cb); zdirent d;
+    if (e || !strcmp(mn, "sys") || z_stat(OTH_K, &d) || z_stat(OTH_I, &d)) return e;
+#ifdef __i386__
+    return dk_update_system(mn, dev, OTH_K, OTH_I, OWN_E, "/rd/inst/boot.bin", cb);
+#else
+    return dk_update_system(mn, dev, OTH_K, OTH_I, 0, "/rd/inst/boot.bin", cb);
+#endif
 }

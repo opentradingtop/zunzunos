@@ -73,10 +73,16 @@ kernel_lba:     .long 0
 kernel_sectors: .long 0
 initrd_lba:     .long 0
 initrd_sectors: .long 0
+# sistema de 32 bits (KERNEL32.BIN e INITRD32.BIN) para los PC sin modo de 64 bits: Asus Eee PC, Pentium M...
+k32_lba:        .long 0
+k32_sectors:    .long 0
+i32_lba:        .long 0
+i32_sectors:    .long 0
+mode32:         .byte 0
 
 msg_a20:  .asciz "ZunzunOS: sin A20 / no A20"
 msg_read: .asciz "ZunzunOS: error leyendo el sistema / error reading the system"
-msg_lm:   .asciz "ZunzunOS: este PC no es de 64 bits / this PC is not 64-bit"
+msg_lm:   .asciz "ZunzunOS: este PC no es de 64 bits y falta el sistema de 32 / this PC is not 64-bit and the 32-bit system is missing"
 
 .balign 4
 gdt:
@@ -102,13 +108,24 @@ load_dest:  .long 0
 load_left:  .long 0
 
 stage2:
-    # CPU de 64 bits?
+    # CPU de 64 bits? Si no, se carga el sistema de 32 bits
+    mov $0x80000000, %eax
+    cpuid
+    cmp $0x80000001, %eax
+    jb  2f
     mov $0x80000001, %eax
     cpuid
     bt  $29, %edx
     jc  1f
+2:  cmpl $0, k32_sectors
+    jne 3f
     mov $msg_lm, %si
     jmp fatal
+3:  movb $1, mode32
+    mov $k32_lba, %si
+    mov $kernel_lba, %di
+    mov $16, %cx
+    rep movsb
 1:
     # A20
     mov $0x2401, %ax
@@ -126,6 +143,10 @@ stage2:
 
     call read_e820
     call setup_video
+    mov native_w, %ax               # tamano del panel (EDID) para el kernel
+    mov %ax, BI+112
+    mov native_h, %ax
+    mov %ax, BI+114
     call enter_unreal
 
     movl kernel_lba, %eax
@@ -259,11 +280,17 @@ setup_video:
     jne 31f
     mov VBEM+0x14, %di
     cmp native_h, %di
-    jne 31f
+    jne 33f
     cmp $1920, %eax
     ja  31f
     imul %edx, %eax
     add $0x10000000, %eax           # la nativa siempre gana
+    jmp 32f
+33: jb  31f                         # del ancho del panel pero mas baja: como las demas
+    cmp $1920, %eax
+    ja  31f
+    mov $0x08000000, %eax           # del ancho del panel y mas alta (1024x768 en un panel de 1024x600):
+    sub %edx, %eax                  # el kernel usa solo las lineas de arriba; gana la mas baja
     jmp 32f
 31: cmp $1280, %eax
     ja  2b
@@ -381,6 +408,13 @@ pm32:
     mov %ax, %fs
     mov %ax, %gs
     mov $0x7C00, %esp
+    cmpb $0, mode32
+    je  pm64
+    # kernel de 32 bits: entra en modo protegido, sin paginacion, con bootinfo en %edi (kernel/i386/start.S)
+    mov $BI, %edi
+    mov KERNEL_PHYS+8, %eax
+    jmp *%eax
+pm64:
     # tablas: PML4, PDPT baja, 4 PD (identidad 4 GB), PDPT alta, PD kernel
     mov $PT, %edi
     mov $(0x8000/4), %ecx

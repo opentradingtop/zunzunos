@@ -31,13 +31,13 @@ void rtc_write(const u32 *t) {
 void kmain(bootinfo_t *p) {
     serial_init();
     memcpy(&bi, p, sizeof bi);
-    kprintf("\nZunzunOS %s arrancando (%s)\n", ZZ_VERSION, bi.boot_mode == 2 ? "UEFI" : "BIOS");
+    kprintf("\nZunzunOS %s arrancando (%s%s)\n", ZZ_VERSION, bi.boot_mode == 2 ? "UEFI" : "BIOS", sizeof(void *) == 4 ? ", 32 bits" : "");
     if (bi.magic != 0x31544F424F4E555AUL) panic("bootinfo no valido");
     cpu_init(); mm_init(); acpi_init(); timer_init(); sched_init();
     __asm__("sti");
     kprintf("cpu: %s\n", cpu_brand);
     vfs_init(); pci_init(); input_init(); wm_init(); backlight_init();
-    ata_init(); ahci_init(); nvme_init(); sdhci_init(); xhci_init(); ehci_init();
+    ata_init(); ahci_init(); nvme_init(); sdhci_init(); xhci_init(); ehci_init(); uhci_init();
     netdrv_init(); net_init(); snd_init();
     if (wm_ready()) {
         int r = proc_spawn("/rd/bin/desktop", "");

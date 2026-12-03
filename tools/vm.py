@@ -25,6 +25,7 @@ ap.add_argument('--port', type=int, default=4551)
 ap.add_argument('--no-disk', action='store_true')
 ap.add_argument('--abs', action='store_true')
 ap.add_argument('--size', default='1280,800')
+ap.add_argument('--vga', default='VGA,vgamem_mb=32', help='tarjeta de video; por ejemplo VGA,vgamem_mb=32,xres=1024,yres=600 para un panel de 1024x600')
 ap.add_argument('--no-login', action='store_true', help='no entrar solo en la pantalla de inicio de sesion')
 ap.add_argument('steps', nargs='*')
 a = ap.parse_args()
@@ -32,7 +33,7 @@ os.makedirs(a.out, exist_ok=True)
 log = os.path.join(a.out, f'serial-{a.mode}.log')
 open(log, 'w').close()
 cmd = ['qemu-system-x86_64', '-m', a.mem, '-display', 'none', '-serial', f'file:{log}', '-no-reboot',
-       '-rtc', 'base=localtime', '-qmp', f'tcp:127.0.0.1:{a.port},server,nowait', '-device', 'VGA,vgamem_mb=32']
+       '-rtc', 'base=localtime', '-qmp', f'tcp:127.0.0.1:{a.port},server,nowait', '-device', a.vga]
 if a.mode == 'uefi':
     cmd += ['-drive', f'if=pflash,format=raw,readonly=on,file={OVMF}']
 if not a.no_disk:
@@ -96,11 +97,16 @@ def ensure_login():
     s = serial(); n = s.count('sesion: pantalla de inicio')
     if a.no_login or n <= logins: return
     logins = n; base = s.count('sesion: escritorio'); crear = s.count('sesion: crear pin')
-    cx, cy = W // 2, H // 2; goto(cx - 120, cy); click(); t0 = time.time()
+    cx, cy = W // 2, H // 2; t0 = time.time()
+    if (W, H) == (1280, 800): goto(cx - 120, cy); click()
+    else: keys(['ret'])   # otras pantallas (1024x600, 800x480): el administrador ya esta elegido, Intro entra
     while time.time() - t0 < 45:
         s = serial()
         if s.count('sesion: escritorio') > base: break
-        if s.count('sesion: crear pin') > crear: crear += 1; time.sleep(0.4); goto(cx, cy + 203); click()
+        if s.count('sesion: crear pin') > crear:
+            crear += 1; time.sleep(0.4)
+            if (W, H) == (1280, 800): goto(cx, cy + 203); click()
+            else: keys(['tab']); keys(['ret'])   # 'Ahora no' con el teclado
         time.sleep(0.2)
     else: print('FALLO: no se pudo entrar en la sesion')
     print(f'ok sesion iniciada ({time.time()-t0:.1f}s)'); time.sleep(0.8)
