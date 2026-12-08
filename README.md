@@ -110,6 +110,14 @@ Hace falta un procesador x86 y al menos 64 MB de RAM. En los PC sin modo de 64 b
 N270/N280: Asus Eee PC) la misma memoria arranca sola el sistema de 32 bits, solo con BIOS ([docs/EEEPC.md](docs/EEEPC.md)).
 No arranca en Mac con Apple Silicon.
 
+## MetaTrader 5 en Mac (Apple Silicon)
+
+Aparte del sistema, `mac/mt5/mt5mac` monta en cualquier Mac con chip M (o Intel) un entorno propio para usar
+**MetaTrader 5** de forma estable: su propio motor Wine sobre Rosetta 2, un Windows 10 aislado por cuenta o bróker,
+vigilante que lo vuelve a abrir si se cae, el Mac despierto mientras opera, app en Aplicaciones, abrir al iniciar
+sesión, copias de seguridad, diagnóstico y reparación. Sin Homebrew ni CrossOver. Doble clic en
+`mac/mt5/Instalar MT5.command` o `bash mac/mt5/mt5mac instalar`. Guía en [docs/MT5MAC.md](docs/MT5MAC.md).
+
 ## Límites frente a KolibriOS
 
 - KolibriOS trae más de 250 programas y 20 años de drivers; aquí hay unos 40.

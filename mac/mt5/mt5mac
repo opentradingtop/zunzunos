@@ -1,0 +1,1470 @@
+#!/bin/bash
+# mt5mac: MetaTrader 5 en cualquier Mac con Apple Silicon (M1, M2, M3, M4...).
+#
+# Un entorno propio e independiente: descarga su propio motor (Wine para macOS, que
+# corre con Rosetta 2), crea un "Windows" aislado (prefijo) solo para MT5, instala el
+# terminal, lo abre vigilado (se vuelve a abrir solo si se cae, el Mac no se duerme
+# mientras opera), crea una app en Aplicaciones y hace copias de los datos (MQL5,
+# perfiles, cuentas).
+#
+# No necesita Homebrew, CrossOver ni permisos de administrador (salvo, una sola vez,
+# para instalar Rosetta 2 si falta).
+#
+# Escrito para el bash 3.2 que trae macOS: nada de arrays asociativos, ${x,,},
+# mapfile ni set -u.
+#
+# Uso: mt5mac [-i INSTANCIA] ORDEN [opciones]      (mt5mac ayuda)
+#
+# Copyright (C) 2026 Tony Fluxa <https://tonyfluxa.top> - Licencia 0BSD
+
+# shellcheck disable=SC2012,SC2009,SC2020
+VERSION_MT5MAC="1.0"
+
+MT5MAC_BASE="${MT5MAC_BASE:-$HOME/Library/Application Support/MT5Mac}"
+MT5MAC_LOGS="${MT5MAC_LOGS:-$HOME/Library/Logs/MT5Mac}"
+MT5MAC_APPS="${MT5MAC_APPS:-$HOME/Applications}"
+MT5MAC_AGENTES="${MT5MAC_AGENTES:-$HOME/Library/LaunchAgents}"
+
+# Origen del motor: compilaciones de Wine para macOS de Gcenx (las mismas que usa
+# Homebrew), descargadas directamente para no depender de nada más.
+MT5MAC_MOTOR_API="${MT5MAC_MOTOR_API:-https://api.github.com/repos/Gcenx/macOS_Wine_builds/releases?per_page=40}"
+MT5MAC_MT5_URL="${MT5MAC_MT5_URL:-https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe}"
+MT5MAC_WEBVIEW2_URL="${MT5MAC_WEBVIEW2_URL:-https://go.microsoft.com/fwlink/p/?LinkId=2124703}"
+
+ID_BASE="top.tonyfluxa.mt5mac"
+# Este archivo (también cuando se carga con source, donde $0 es otro programa).
+MT5MAC_ESTE="${BASH_SOURCE[0]}"
+ESPACIO_MINIMO_MB=3000
+WINE_MINIMO=8
+
+# --------------------------------------------------------------------------------
+# Utilidades
+# --------------------------------------------------------------------------------
+
+if [ -t 1 ]; then
+	C_OK=$'\033[32m'; C_AV=$'\033[33m'; C_ER=$'\033[31m'; C_NE=$'\033[1m'; C_FIN=$'\033[0m'
+else
+	C_OK=""; C_AV=""; C_ER=""; C_NE=""; C_FIN=""
+fi
+
+ahora() { date '+%Y-%m-%d %H:%M:%S'; }
+
+registrar() {
+	mkdir -p "$MT5MAC_LOGS" 2>/dev/null
+	printf '%s [%s] %s\n' "$(ahora)" "${INSTANCIA:-general}" "$*" >>"$MT5MAC_LOGS/mt5mac.log" 2>/dev/null
+}
+
+msg()   { printf '%s==>%s %s\n' "$C_NE" "$C_FIN" "$*"; registrar "$*"; }
+bien()  { printf '%s ok%s %s\n' "$C_OK" "$C_FIN" "$*"; registrar "ok: $*"; }
+aviso() { printf '%saviso:%s %s\n' "$C_AV" "$C_FIN" "$*" >&2; registrar "aviso: $*"; }
+fallo() { printf '%serror:%s %s\n' "$C_ER" "$C_FIN" "$*" >&2; registrar "error: $*"; exit 1; }
+
+# Notificación del sistema (para cuando no hay terminal: app, arranque al iniciar sesión).
+notificar() {
+	registrar "aviso al usuario: $1"
+	command -v osascript >/dev/null 2>&1 || return 0
+	local t
+	t=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+	osascript -e "display notification \"$t\" with title \"MT5 Mac\"" >/dev/null 2>&1 &
+}
+
+# Diálogo con botones; imprime el botón pulsado (vacío si se cancela o no hay osascript).
+dialogo() {
+	command -v osascript >/dev/null 2>&1 || return 0
+	local t b1 b2
+	t=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+	b1=$2; b2=$3
+	osascript -e "button returned of (display dialog \"$t\" with title \"MT5 Mac\" buttons {\"$b2\", \"$b1\"} default button \"$b1\")" 2>/dev/null
+}
+
+# Pregunta sí/no en la terminal. Con -s, sí; sin terminal, la respuesta por defecto.
+preguntar() {
+	local p=$1 def=${2:-s} r
+	[ -n "$MT5MAC_SI" ] && return 0
+	if [ ! -t 0 ]; then
+		[ "$def" = s ]; return
+	fi
+	if [ "$def" = s ]; then printf '%s [S/n] ' "$p"; else printf '%s [s/N] ' "$p"; fi
+	read -r r
+	[ -z "$r" ] && r=$def
+	case "$r" in s|S|si|Si|SI|sí|Sí|y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+
+# Ejecuta una orden con un tiempo máximo en segundos (macOS no trae "timeout").
+# Devuelve 124 si se acabó el tiempo.
+con_limite() {
+	local limite=$1 pid t=0
+	shift
+	"$@" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ "$t" -ge "$limite" ]; then
+			kill "$pid" 2>/dev/null
+			sleep 2
+			kill -9 "$pid" 2>/dev/null
+			wait "$pid" 2>/dev/null
+			return 124
+		fi
+		sleep 1
+		t=$((t + 1))
+	done
+	wait "$pid"
+}
+
+sha256_de() {
+	if command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{print $1}'
+	else
+		sha256sum "$1" | awk '{print $1}'
+	fi
+}
+
+# descargar URL DESTINO [SHA256]: reanuda descargas cortadas y comprueba la suma.
+descargar() {
+	local url=$1 dest=$2 suma=$3 i=1 opc
+	mkdir -p "$(dirname "$dest")"
+	if [ -s "$dest" ] && [ -n "$suma" ] && [ "$(sha256_de "$dest")" = "$suma" ]; then
+		return 0
+	fi
+	opc="-fL --connect-timeout 20 --retry 3 --retry-delay 3"
+	if [ -t 2 ]; then opc="$opc -#"; else opc="$opc -sS"; fi
+	while [ $i -le 3 ]; do
+		# shellcheck disable=SC2086
+		if curl $opc -C - -o "$dest.part" "$url"; then
+			break
+		fi
+		# Si el servidor no acepta reanudar, se empieza de cero.
+		rm -f "$dest.part"
+		i=$((i + 1))
+		sleep $((i * 3))
+	done
+	[ -s "$dest.part" ] || { rm -f "$dest.part"; return 1; }
+	if [ -n "$suma" ]; then
+		local real
+		real=$(sha256_de "$dest.part")
+		if [ "$real" != "$suma" ]; then
+			rm -f "$dest.part"
+			aviso "la suma SHA-256 de $(basename "$dest") no coincide (esperada $suma, recibida $real)"
+			return 1
+		fi
+	fi
+	mv -f "$dest.part" "$dest"
+}
+
+nombre_valido() {
+	case "$1" in
+		""|*[!A-Za-z0-9_-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+# --------------------------------------------------------------------------------
+# El Mac
+# --------------------------------------------------------------------------------
+
+version_macos() { sw_vers -productVersion 2>/dev/null; }
+
+es_apple_silicon() {
+	[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]
+}
+
+comprobar_mac() {
+	[ "$(uname -s)" = Darwin ] || fallo "mt5mac es para macOS (este sistema es $(uname -s))."
+	local v mayor
+	v=$(version_macos)
+	mayor=${v%%.*}
+	case "$mayor" in ''|*[!0-9]*) mayor=0 ;; esac
+	if [ "$mayor" -lt 11 ]; then
+		fallo "hace falta macOS 11 (Big Sur) o posterior; este Mac tiene macOS $v."
+	fi
+	if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+		aviso "esta terminal se está ejecutando con Rosetta; no pasa nada, pero no hace falta."
+	fi
+}
+
+rosetta_lista() {
+	arch -x86_64 /usr/bin/true >/dev/null 2>&1
+}
+
+asegurar_rosetta() {
+	es_apple_silicon || return 0
+	if rosetta_lista; then
+		bien "Rosetta 2 está instalado"
+		return 0
+	fi
+	msg "Instalando Rosetta 2 (Apple; necesario para el motor de Windows)..."
+	if ! softwareupdate --install-rosetta --agree-to-license; then
+		msg "Hace falta la contraseña de administrador del Mac para instalar Rosetta 2:"
+		sudo softwareupdate --install-rosetta --agree-to-license || true
+	fi
+	rosetta_lista || fallo "no se pudo instalar Rosetta 2. Pruébalo a mano: softwareupdate --install-rosetta --agree-to-license"
+	bien "Rosetta 2 instalado"
+}
+
+espacio_libre_mb() {
+	local dir=$1
+	while [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done
+	df -k "$dir" 2>/dev/null | awk 'NR==2 {print int($4 / 1024)}'
+}
+
+pantalla_retina() {
+	command -v system_profiler >/dev/null 2>&1 || return 1
+	system_profiler SPDisplaysDataType 2>/dev/null | grep -qi retina
+}
+
+# --------------------------------------------------------------------------------
+# Instancias y configuración
+# --------------------------------------------------------------------------------
+
+fijar_instancia() {
+	INSTANCIA=$1
+	nombre_valido "$INSTANCIA" || fallo "nombre de instancia no válido: '$INSTANCIA' (solo letras, números, - y _)"
+	INST="$MT5MAC_BASE/instancias/$INSTANCIA"
+	PREFIJO="$INST/prefijo"
+	CONF="$INST/config"
+	LOG_INST="$MT5MAC_LOGS/$INSTANCIA.log"
+	PID_INST="$INST/abierto.pid"
+	PARAR_INST="$INST/parar"
+	ETIQUETA="$ID_BASE.$INSTANCIA"
+	if [ "$INSTANCIA" = principal ]; then
+		NOMBRE_APP="MT5 Mac"
+	else
+		NOMBRE_APP="MT5 Mac ($INSTANCIA)"
+	fi
+	APP="$MT5MAC_APPS/$NOMBRE_APP.app"
+	AGENTE="$MT5MAC_AGENTES/$ETIQUETA.plist"
+}
+
+conf_leer() {
+	local v
+	if [ -f "$CONF" ]; then
+		v=$(grep "^$1=" "$CONF" 2>/dev/null | tail -n 1)
+		if [ -n "$v" ]; then
+			printf '%s\n' "${v#*=}"
+			return 0
+		fi
+	fi
+	printf '%s\n' "$2"
+}
+
+conf_poner() {
+	mkdir -p "$INST"
+	touch "$CONF"
+	awk -v k="$1" -v v="$2" '
+		BEGIN { hecho = 0 }
+		index($0, k "=") == 1 { if (!hecho) print k "=" v; hecho = 1; next }
+		{ print }
+		END { if (!hecho) print k "=" v }' "$CONF" >"$CONF.nuevo" && mv -f "$CONF.nuevo" "$CONF"
+}
+
+CLAVES_CONF="TERMINAL ARGUMENTOS RETINA CMD_COMO_CTRL VIGILAR MANTENER_DESPIERTO MAX_REINICIOS COPIAS_A_GUARDAR WEBVIEW2 DEPURAR"
+
+conf_por_defecto() {
+	case "$1" in
+		RETINA) echo auto ;;
+		CMD_COMO_CTRL) echo si ;;
+		VIGILAR) echo si ;;
+		MANTENER_DESPIERTO) echo si ;;
+		MAX_REINICIOS) echo 5 ;;
+		COPIAS_A_GUARDAR) echo 10 ;;
+		WEBVIEW2) echo si ;;
+		DEPURAR) echo no ;;
+		*) echo "" ;;
+	esac
+}
+
+conf_crear() {
+	[ -f "$CONF" ] && return 0
+	mkdir -p "$INST"
+	cat >"$CONF" <<EOF
+# Configuración de mt5mac, instancia "$INSTANCIA".
+# Cámbiala con: mt5mac -i $INSTANCIA config CLAVE VALOR   (mt5mac ayuda)
+#
+# TERMINAL           terminal64.exe dentro del prefijo (se rellena al instalar)
+# ARGUMENTOS         argumentos para MT5, p. ej. /portable
+# RETINA             auto, si o no: texto nítido en pantallas Retina
+# CMD_COMO_CTRL      si o no: la tecla Cmd izquierda hace de Ctrl (Cmd+C, Cmd+V...)
+# VIGILAR            si o no: volver a abrir MT5 si se cierra por un fallo
+# MANTENER_DESPIERTO si o no: el Mac no se duerme mientras MT5 está abierto
+# MAX_REINICIOS      reaperturas por fallo como máximo en una hora
+# COPIAS_A_GUARDAR   copias de seguridad que se conservan
+# WEBVIEW2           si o no: instalar el componente web de Microsoft que usa MT5
+# DEPURAR            si o no: registro detallado de Wine (más lento)
+EOF
+	local k
+	for k in $CLAVES_CONF; do
+		echo "$k=$(conf_por_defecto "$k")" >>"$CONF"
+	done
+}
+
+lista_instancias() {
+	local d
+	[ -d "$MT5MAC_BASE/instancias" ] || return 0
+	for d in "$MT5MAC_BASE/instancias"/*; do
+		[ -d "$d" ] && basename "$d"
+	done
+}
+
+# --------------------------------------------------------------------------------
+# El motor (Wine)
+# --------------------------------------------------------------------------------
+
+MOTOR_DIR="$MT5MAC_BASE/motor"
+
+motor_bin() {
+	local d
+	[ -f "$MOTOR_DIR/actual" ] || return 1
+	d=$(cat "$MOTOR_DIR/actual")
+	[ -d "$d" ] || return 1
+	printf '%s\n' "$d"
+}
+
+motor_wine() {
+	local b
+	b=$(motor_bin) || return 1
+	if [ -x "$b/wine64" ]; then
+		printf '%s\n' "$b/wine64"
+	elif [ -x "$b/wine" ]; then
+		printf '%s\n' "$b/wine"
+	else
+		return 1
+	fi
+}
+
+motor_wineserver() {
+	local b
+	b=$(motor_bin) || return 1
+	[ -x "$b/wineserver" ] || return 1
+	printf '%s\n' "$b/wineserver"
+}
+
+# Carpeta bin de Wine dentro de una .app, una carpeta de Wine o una carpeta bin.
+buscar_bin_wine() {
+	local r=$1 f
+	for f in "$r/bin" "$r" "$r/Contents/Resources/wine/bin"; do
+		if [ -x "$f/wineserver" ] && { [ -x "$f/wine" ] || [ -x "$f/wine64" ]; }; then
+			printf '%s\n' "$f"
+			return 0
+		fi
+	done
+	f=$(find "$r" -maxdepth 7 -type f -name wineserver -path '*/bin/*' 2>/dev/null | head -n 1)
+	[ -n "$f" ] || return 1
+	f=$(dirname "$f")
+	{ [ -x "$f/wine" ] || [ -x "$f/wine64" ]; } || return 1
+	printf '%s\n' "$f"
+}
+
+# Lee la lista de versiones de GitHub (JSON) sin jq: "URL SHA256" del primer archivo
+# wine-CANAL-*.tar.xz (de la versión más reciente), preferiblemente el de osx64.
+motor_elegir_archivo() {
+	local json=$1 canal=$2 patron
+	for patron in "^wine-$canal-.*osx64.*[.]tar[.]xz\$" "^wine-$canal-.*[.]tar[.]xz\$"; do
+		tr ',{}[]' '\n\n\n\n\n' <"$json" | sed 's/^[[:space:]]*//' | awk -v pat="$patron" '
+			/^"url": *"https:\/\/api\.github\.com\/repos\/.*\/releases\/assets\// { dig = "" }
+			/^"digest": *"sha256:/ { d = $0; sub(/^"digest": *"sha256:/, "", d); sub(/".*/, "", d); dig = d }
+			/^"browser_download_url": *"/ {
+				u = $0; sub(/^"browser_download_url": *"/, "", u); sub(/".*/, "", u)
+				n = u; sub(/.*\//, "", n)
+				if (n ~ pat) { print u, dig; exit }
+			}' | grep . && return 0
+	done
+	return 1
+}
+
+wine_version_mayor() {
+	"$1" --version 2>/dev/null | sed -n 's/^wine-\([0-9][0-9]*\).*/\1/p' | head -n 1
+}
+
+# motor_instalar [stable|devel|staging|URL de .tar.xz|ruta a una .app o carpeta de Wine]
+motor_instalar() {
+	local origen=${1:-stable} destino bin url suma archivo json nombre
+	mkdir -p "$MOTOR_DIR/descargas"
+	case "$origen" in
+		stable|devel|staging)
+			msg "Buscando la última versión de Wine ($origen) para macOS..."
+			json="$MOTOR_DIR/descargas/versiones.json"
+			curl -fsSL --connect-timeout 20 --retry 3 -H 'Accept: application/vnd.github+json' \
+				-o "$json" "$MT5MAC_MOTOR_API" || fallo "no se pudo consultar la lista de versiones de Wine (¿hay Internet?)"
+			local r
+			r=$(motor_elegir_archivo "$json" "$origen")
+			url=${r%% *}; suma=${r#* }
+			[ "$suma" = "$r" ] && suma=""
+			[ -n "$url" ] || fallo "no se encontró una versión de Wine '$origen' para macOS. Prueba: mt5mac motor instalar devel"
+			;;
+		http://*|https://*)
+			url=$origen; suma=${MT5MAC_MOTOR_SHA256:-}
+			;;
+		*)
+			[ -e "$origen" ] || fallo "no existe: $origen"
+			bin=$(buscar_bin_wine "$origen") || fallo "no se encuentra Wine (bin/wine y bin/wineserver) en $origen"
+			command -v xattr >/dev/null 2>&1 && xattr -dr com.apple.quarantine "$origen" 2>/dev/null
+			;;
+	esac
+	if [ -n "$url" ]; then
+		archivo=$(basename "${url%%\?*}")
+		nombre=${archivo%.tar.xz}
+		nombre=${nombre%.tar.gz}
+		destino="$MOTOR_DIR/$nombre"
+		if [ -d "$destino" ] && bin=$(buscar_bin_wine "$destino"); then
+			bien "el motor $nombre ya estaba descargado"
+		else
+			msg "Descargando $archivo..."
+			[ -n "$suma" ] || aviso "GitHub no da la suma SHA-256 de este archivo; se comprobará que se abre bien"
+			descargar "$url" "$MOTOR_DIR/descargas/$archivo" "$suma" || fallo "no se pudo descargar $url"
+			msg "Descomprimiendo el motor..."
+			rm -rf "$destino.tmp"
+			mkdir -p "$destino.tmp"
+			tar -xf "$MOTOR_DIR/descargas/$archivo" -C "$destino.tmp" || { rm -rf "$destino.tmp"; fallo "el archivo $archivo está dañado"; }
+			rm -rf "$destino"
+			mv "$destino.tmp" "$destino"
+			command -v xattr >/dev/null 2>&1 && xattr -dr com.apple.quarantine "$destino" 2>/dev/null
+			bin=$(buscar_bin_wine "$destino") || fallo "el archivo $archivo no contiene Wine"
+			rm -f "$MOTOR_DIR/descargas/$archivo"
+		fi
+	fi
+	local wine mayor
+	if [ -x "$bin/wine64" ]; then wine="$bin/wine64"; else wine="$bin/wine"; fi
+	mayor=$(wine_version_mayor "$wine")
+	[ -n "$mayor" ] || fallo "el motor no arranca ($wine --version). ¿Está Rosetta 2? Prueba: mt5mac diagnostico"
+	if [ "$mayor" -lt "$WINE_MINIMO" ]; then
+		aviso "Wine $mayor es antiguo; MT5 necesita Wine $WINE_MINIMO o posterior para funcionar bien"
+	fi
+	if [ -f "$MOTOR_DIR/actual" ] && [ "$(cat "$MOTOR_DIR/actual")" != "$bin" ]; then
+		cp -f "$MOTOR_DIR/actual" "$MOTOR_DIR/anterior"
+	fi
+	printf '%s\n' "$bin" >"$MOTOR_DIR/actual"
+	bien "motor: $("$wine" --version 2>/dev/null) ($bin)"
+}
+
+# --------------------------------------------------------------------------------
+# Wine dentro de la instancia
+# --------------------------------------------------------------------------------
+
+# wine_ejecutar ARGS...: Wine con el entorno de la instancia.
+wine_ejecutar() {
+	local wine depurar
+	wine=$(motor_wine) || fallo "no hay motor instalado. Ejecuta: mt5mac instalar"
+	depurar=$(conf_leer DEPURAR no)
+	if [ "$depurar" = si ]; then
+		export WINEDEBUG="err+all,warn+seh,fixme-all"
+	else
+		export WINEDEBUG="-all"
+	fi
+	export WINEPREFIX="$PREFIJO"
+	export WINEARCH=win64
+	export WINEDLLOVERRIDES="${MT5MAC_DLLOVERRIDES:-winemenubuilder.exe=d}"
+	# Los avisos de Metal/MoltenVK solo ensucian el registro.
+	export MVK_CONFIG_LOG_LEVEL=0
+	"$wine" "$@"
+}
+
+wineserver_ejecutar() {
+	local ws
+	ws=$(motor_wineserver) || return 1
+	WINEPREFIX="$PREFIJO" "$ws" "$@"
+}
+
+prefijo_listo() {
+	[ -f "$PREFIJO/system.reg" ] && [ -d "$PREFIJO/drive_c/windows" ]
+}
+
+prefijo_crear() {
+	if prefijo_listo; then
+		bien "el Windows de esta instancia ya existe"
+		return 0
+	fi
+	msg "Creando un Windows 10 aislado para MT5 (la primera vez tarda un poco)..."
+	mkdir -p "$PREFIJO"
+	# Sin Mono ni Gecko: MT5 no los necesita y así no salen ventanas pidiendo instalarlos.
+	MT5MAC_DLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" con_limite 600 wine_ejecutar wineboot --init >>"$LOG_INST" 2>&1
+	wineserver_ejecutar -w
+	prefijo_listo || fallo "no se pudo crear el prefijo de Wine (mira $LOG_INST)"
+	bien "Windows aislado creado en $PREFIJO"
+}
+
+# Ajustes del registro: Windows 10, sin ventanas de fallo (para poder reabrir solo),
+# tipografía suavizada, Retina y la tecla Cmd.
+prefijo_ajustar() {
+	local retina cmd ppp reg
+	retina=$(conf_leer RETINA auto)
+	if [ "$retina" = auto ]; then
+		if pantalla_retina; then retina=si; else retina=no; fi
+	fi
+	cmd=$(conf_leer CMD_COMO_CTRL si)
+	if [ "$retina" = si ]; then ppp=000000c0; else ppp=00000060; fi
+	reg="$INST/ajustes.reg"
+	{
+		echo 'REGEDIT4'
+		echo
+		echo '[HKEY_CURRENT_USER\Software\Wine]'
+		echo '"Version"="win10"'
+		echo
+		echo '[HKEY_CURRENT_USER\Software\Wine\DllOverrides]'
+		echo '"winemenubuilder.exe"=""'
+		echo
+		echo '[HKEY_CURRENT_USER\Software\Wine\WineDbg]'
+		echo '"ShowCrashDialog"=dword:00000000'
+		echo
+		echo '[HKEY_CURRENT_USER\Software\Wine\Mac Driver]'
+		if [ "$retina" = si ]; then echo '"RetinaMode"="y"'; else echo '"RetinaMode"="n"'; fi
+		if [ "$cmd" = si ]; then echo '"LeftCommandIsCtrl"="y"'; else echo '"LeftCommandIsCtrl"="n"'; fi
+		echo
+		echo '[HKEY_CURRENT_USER\Control Panel\Desktop]'
+		echo "\"LogPixels\"=dword:$ppp"
+		echo '"FontSmoothing"="2"'
+		echo '"FontSmoothingType"=dword:00000002'
+		echo '"FontSmoothingGamma"=dword:00000578'
+		echo '"FontSmoothingOrientation"=dword:00000001'
+		echo
+		echo '[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Hardware Profiles\Current\Software\Fonts]'
+		echo "\"LogPixels\"=dword:$ppp"
+		echo
+	} >"$reg"
+	# Ruta relativa: una ruta absoluta de Unix depende de la unidad actual de Wine.
+	(cd "$INST" && con_limite 120 wine_ejecutar regedit /S ajustes.reg) >>"$LOG_INST" 2>&1
+	con_limite 120 wine_ejecutar winecfg -v win10 >>"$LOG_INST" 2>&1
+	wineserver_ejecutar -w
+	carpetas_propias
+	bien "ajustes aplicados (Windows 10, Retina: $retina, Cmd como Ctrl: $cmd)"
+}
+
+# Wine enlaza Escritorio, Documentos, Descargas... del Windows con las carpetas del
+# Mac: macOS pide permiso cada vez y MT5 queda mezclado con tus archivos. Aquí son
+# carpetas propias del prefijo (aislado); "mt5mac carpeta" abre los datos de MT5.
+carpetas_propias() {
+	local u n
+	u=$(dir_usuario_windows) || return 0
+	for n in Desktop Documents Downloads Music Pictures Videos Templates; do
+		if [ -L "$u/$n" ]; then
+			rm -f "$u/$n"
+			mkdir -p "$u/$n"
+		fi
+	done
+}
+
+# App Nap frena los programas en segundo plano; el motor no es una app con paquete,
+# así que se desactiva por el nombre de su proceso. Inofensivo si no hace falta.
+desactivar_app_nap() {
+	command -v defaults >/dev/null 2>&1 || return 0
+	local n
+	for n in wine64-preloader wine-preloader wine64 wine; do
+		defaults write "$n" NSAppSleepDisabled -bool YES >/dev/null 2>&1
+	done
+}
+
+# --------------------------------------------------------------------------------
+# MetaTrader 5
+# --------------------------------------------------------------------------------
+
+# Ruta absoluta de terminal64.exe, o error.
+terminal_ruta() {
+	local t
+	t=$(conf_leer TERMINAL "")
+	if [ -n "$t" ]; then
+		case "$t" in /*) ;; *) t="$PREFIJO/$t" ;; esac
+		[ -f "$t" ] && { printf '%s\n' "$t"; return 0; }
+	fi
+	t=$(terminal_buscar) || return 1
+	conf_poner TERMINAL "${t#"$PREFIJO"/}"
+	printf '%s\n' "$t"
+}
+
+terminal_buscar() {
+	local t
+	[ -d "$PREFIJO/drive_c" ] || return 1
+	t="$PREFIJO/drive_c/Program Files/MetaTrader 5/terminal64.exe"
+	[ -f "$t" ] && { printf '%s\n' "$t"; return 0; }
+	t=$(find "$PREFIJO/drive_c" -path "$PREFIJO/drive_c/windows" -prune -o -type f -iname terminal64.exe -print 2>/dev/null | head -n 1)
+	[ -n "$t" ] || return 1
+	printf '%s\n' "$t"
+}
+
+# Instalador: el de MetaQuotes o el de un bróker (ruta local o URL).
+mt5_instalar() {
+	local instalador=$1 exe codigo t
+	mkdir -p "$MOTOR_DIR/descargas"
+	if [ -z "$instalador" ]; then
+		instalador=$MT5MAC_MT5_URL
+	fi
+	case "$instalador" in
+		http://*|https://*)
+			exe="$INST/mt5setup.exe"
+			msg "Descargando el instalador de MetaTrader 5..."
+			descargar "$instalador" "$exe" "" || fallo "no se pudo descargar $instalador"
+			;;
+		*)
+			[ -f "$instalador" ] || fallo "no existe el instalador $instalador"
+			exe="$INST/$(basename "$instalador")"
+			cp -f "$instalador" "$exe"
+			;;
+	esac
+
+	if [ "$(conf_leer WEBVIEW2 si)" = si ] && [ ! -f "$INST/webview2.hecho" ]; then
+		msg "Instalando Microsoft Edge WebView2 (para las ventanas web de MT5; puede tardar)..."
+		if descargar "$MT5MAC_WEBVIEW2_URL" "$INST/MicrosoftEdgeWebview2Setup.exe" ""; then
+			if (cd "$INST" && con_limite 600 wine_ejecutar MicrosoftEdgeWebview2Setup.exe /silent /install) >>"$LOG_INST" 2>&1; then
+				touch "$INST/webview2.hecho"
+				bien "WebView2 instalado"
+			else
+				aviso "WebView2 no se pudo instalar; MT5 funciona igual, salvo algunas ventanas web"
+			fi
+			wineserver_ejecutar -k 2>/dev/null
+			rm -f "$INST/MicrosoftEdgeWebview2Setup.exe"
+		else
+			aviso "no se pudo descargar WebView2; se sigue sin él"
+		fi
+	fi
+
+	msg "Instalando MetaTrader 5 (descarga el terminal desde MetaQuotes; unos minutos)..."
+	(cd "$(dirname "$exe")" && con_limite 1800 wine_ejecutar "$(basename "$exe")" /auto) >>"$LOG_INST" 2>&1
+	codigo=$?
+	[ $codigo -eq 124 ] && aviso "el instalador tardó más de 30 minutos y se detuvo"
+	# El instalador a veces termina antes de que aparezca el terminal.
+	local n=0
+	until t=$(terminal_buscar); do
+		n=$((n + 1))
+		[ $n -gt 60 ] && break
+		sleep 2
+	done
+	[ -n "$t" ] || fallo "MetaTrader 5 no se instaló (código $codigo). Mira $LOG_INST o ejecuta: mt5mac diagnostico"
+	conf_poner TERMINAL "${t#"$PREFIJO"/}"
+	rm -f "$exe"
+	bien "MetaTrader 5 instalado: ${t#"$PREFIJO"/}"
+}
+
+# --------------------------------------------------------------------------------
+# Abrir, vigilar y cerrar
+# --------------------------------------------------------------------------------
+
+esta_abierto() {
+	local pid
+	[ -f "$PID_INST" ] || return 1
+	pid=$(cat "$PID_INST" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# Abre el terminal y espera a que se cierre; devuelve su código de salida.
+lanzar_terminal() {
+	local t dir args
+	t=$(terminal_ruta) || { aviso "MetaTrader 5 no está instalado en la instancia $INSTANCIA"; return 2; }
+	dir=$(dirname "$t")
+	args=$(conf_leer ARGUMENTOS "")
+	mkdir -p "$MT5MAC_LOGS"
+	registrar "abriendo $t $args"
+	printf '\n===== %s: abriendo MetaTrader 5 =====\n' "$(ahora)" >>"$LOG_INST"
+	# shellcheck disable=SC2086
+	(cd "$dir" && wine_ejecutar "$(basename "$t")" $args) >>"$LOG_INST" 2>&1
+}
+
+mantener_despierto() {
+	[ "$(conf_leer MANTENER_DESPIERTO si)" = si ] || return 0
+	command -v caffeinate >/dev/null 2>&1 || return 0
+	# -i: sin reposo por inactividad; -m: discos; -s: sin reposo con el cargador puesto.
+	caffeinate -ims -w $$ >/dev/null 2>&1 &
+}
+
+tomar_cerrojo() {
+	mkdir -p "$INST"
+	echo $$ >"$PID_INST"
+	trap 'rm -f "$PID_INST"' EXIT
+}
+
+cmd_abrir() {
+	local vigilar
+	vigilar=$(conf_leer VIGILAR si)
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--vigilar) vigilar=si ;;
+			--sin-vigilar) vigilar=no ;;
+			*) fallo "opción desconocida para abrir: $1" ;;
+		esac
+		shift
+	done
+	motor_wine >/dev/null || fallo "no hay motor instalado. Ejecuta: mt5mac instalar"
+	terminal_ruta >/dev/null || fallo "MetaTrader 5 no está instalado en la instancia '$INSTANCIA'. Ejecuta: mt5mac -i $INSTANCIA instalar"
+	if esta_abierto; then
+		# MT5 no abre dos veces la misma instalación: la segunda llamada solo trae al
+		# frente la ventana que ya está abierta.
+		msg "MetaTrader 5 ($INSTANCIA) ya está abierto; se trae al frente"
+		lanzar_terminal
+		return 0
+	fi
+	if [ "$vigilar" = si ]; then
+		vigilar_terminal
+	else
+		tomar_cerrojo
+		mantener_despierto
+		lanzar_terminal
+	fi
+}
+
+vigilar_terminal() {
+	local max inicio codigo dur espera reinicios=0 ventana
+	espera=${MT5MAC_ESPERA_INICIAL:-10}
+	max=$(conf_leer MAX_REINICIOS 5)
+	case "$max" in ''|*[!0-9]*) max=5 ;; esac
+	tomar_cerrojo
+	rm -f "$PARAR_INST"
+	mantener_despierto
+	ventana=$(date +%s)
+	msg "Abriendo MetaTrader 5 ($INSTANCIA), vigilado"
+	while :; do
+		inicio=$(date +%s)
+		lanzar_terminal
+		codigo=$?
+		dur=$(( $(date +%s) - inicio ))
+		if [ -f "$PARAR_INST" ]; then
+			rm -f "$PARAR_INST"
+			registrar "cerrado con mt5mac cerrar"
+			break
+		fi
+		if [ $codigo -eq 0 ]; then
+			registrar "MetaTrader 5 se cerró normalmente tras ${dur}s"
+			break
+		fi
+		registrar "MetaTrader 5 terminó con el código $codigo tras ${dur}s"
+		# Lo que quede del Windows anterior (procesos colgados) fuera.
+		wineserver_ejecutar -k 2>/dev/null
+		# Cuenta de reaperturas en la última hora; si duró mucho, se olvida lo anterior.
+		if [ $(( $(date +%s) - ventana )) -gt 3600 ] || [ $dur -gt 3600 ]; then
+			ventana=$(date +%s); reinicios=0; espera=${MT5MAC_ESPERA_INICIAL:-10}
+		fi
+		reinicios=$((reinicios + 1))
+		if [ $reinicios -gt "$max" ]; then
+			notificar "MetaTrader 5 se ha cerrado $max veces en una hora; no se vuelve a abrir. Ejecuta 'mt5mac reparar'."
+			break
+		fi
+		notificar "MetaTrader 5 se cerró por un fallo; se vuelve a abrir en ${espera} s ($reinicios/$max)."
+		sleep "$espera"
+		[ -f "$PARAR_INST" ] && { rm -f "$PARAR_INST"; break; }
+		espera=$((espera * 2))
+		[ $espera -gt 300 ] && espera=300
+	done
+	return 0
+}
+
+cmd_cerrar() {
+	local n=0
+	touch "$PARAR_INST" 2>/dev/null
+	msg "Cerrando MetaTrader 5 ($INSTANCIA)..."
+	# Sin /f: Wine manda WM_CLOSE y MT5 guarda perfiles y configuración al salir.
+	con_limite 30 wine_ejecutar taskkill /IM terminal64.exe >/dev/null 2>&1
+	while esta_abierto && [ $n -lt 30 ]; do
+		sleep 1
+		n=$((n + 1))
+	done
+	if ! con_limite 15 wineserver_ejecutar -w; then
+		aviso "MT5 no responde; se fuerza el cierre"
+		wineserver_ejecutar -k 2>/dev/null
+	fi
+	if ! esta_abierto; then
+		rm -f "$PID_INST"
+		[ -f "$PARAR_INST" ] && rm -f "$PARAR_INST"
+	fi
+	bien "cerrado"
+}
+
+# --------------------------------------------------------------------------------
+# La app de Aplicaciones
+# --------------------------------------------------------------------------------
+
+dir_herramienta() {
+	local d
+	d=$(cd "$(dirname "$MT5MAC_ESTE")" 2>/dev/null && pwd)
+	printf '%s\n' "$d"
+}
+
+# Copia esta herramienta (y su icono) a la carpeta del emulador: así la app no
+# depende de dónde se descargó.
+copiar_herramienta() {
+	local origen dest="$MT5MAC_BASE/bin" este
+	origen=$(dir_herramienta)
+	este="$origen/$(basename "$MT5MAC_ESTE")"
+	mkdir -p "$dest"
+	if [ "$este" != "$dest/mt5mac" ] && grep -q '^VERSION_MT5MAC=' "$este" 2>/dev/null; then
+		cp -f "$este" "$dest/mt5mac.nuevo" && mv -f "$dest/mt5mac.nuevo" "$dest/mt5mac"
+		chmod 755 "$dest/mt5mac"
+		[ -f "$origen/MT5Mac.icns" ] && cp -f "$origen/MT5Mac.icns" "$dest/MT5Mac.icns"
+	fi
+}
+
+cmd_app() {
+	local c="$APP/Contents" lsreg
+	copiar_herramienta
+	mkdir -p "$c/MacOS" "$c/Resources"
+	cat >"$c/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>es</string>
+	<key>CFBundleDisplayName</key>
+	<string>$NOMBRE_APP</string>
+	<key>CFBundleExecutable</key>
+	<string>mt5mac-app</string>
+	<key>CFBundleIconFile</key>
+	<string>MT5Mac</string>
+	<key>CFBundleIdentifier</key>
+	<string>$ETIQUETA</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$NOMBRE_APP</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$VERSION_MT5MAC</string>
+	<key>CFBundleVersion</key>
+	<string>$VERSION_MT5MAC</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.finance</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+EOF
+	cat >"$c/MacOS/mt5mac-app" <<EOF
+#!/bin/bash
+# Abre MetaTrader 5 (instancia $INSTANCIA) con mt5mac.
+H="\$HOME/Library/Application Support/MT5Mac/bin/mt5mac"
+[ -n "\$MT5MAC_BASE" ] && H="\$MT5MAC_BASE/bin/mt5mac"
+if [ ! -f "\$H" ]; then
+	osascript -e 'display alert "MT5 Mac" message "Falta mt5mac. Vuelve a ejecutar el instalador (Instalar MT5.command)."' >/dev/null 2>&1
+	exit 1
+fi
+exec /bin/bash "\$H" -i '$INSTANCIA' app-abrir
+EOF
+	chmod 755 "$c/MacOS/mt5mac-app"
+	[ -f "$MT5MAC_BASE/bin/MT5Mac.icns" ] && cp -f "$MT5MAC_BASE/bin/MT5Mac.icns" "$c/Resources/MT5Mac.icns"
+	touch "$APP"
+	lsreg=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	[ -x "$lsreg" ] && "$lsreg" -f "$APP" >/dev/null 2>&1
+	bien "app creada: $APP (también en Launchpad)"
+}
+
+# Lo que hace la app al abrirla con doble clic.
+cmd_app_abrir() {
+	mkdir -p "$MT5MAC_LOGS"
+	exec >>"$LOG_INST" 2>&1
+	if ! motor_wine >/dev/null 2>&1 || ! terminal_ruta >/dev/null 2>&1; then
+		local r
+		r=$(dialogo "MetaTrader 5 no está instalado o le falta algo en la instancia '$INSTANCIA'. ¿Reparar ahora? Se abrirá una ventana de Terminal." "Reparar" "Cancelar")
+		[ "$r" = Reparar ] || exit 0
+		local cmdf="$INST/reparar.command"
+		mkdir -p "$INST"
+		{
+			echo '#!/bin/bash'
+			printf '/bin/bash %q -i %q reparar\n' "$MT5MAC_BASE/bin/mt5mac" "$INSTANCIA"
+			echo 'echo; read -r -p "Pulsa Intro para cerrar esta ventana..." _'
+		} >"$cmdf"
+		chmod 755 "$cmdf"
+		open "$cmdf"
+		exit 0
+	fi
+	cmd_abrir
+}
+
+# --------------------------------------------------------------------------------
+# Abrir al iniciar sesión (LaunchAgent)
+# --------------------------------------------------------------------------------
+
+cmd_inicio_sesion() {
+	local uid
+	uid=$(id -u)
+	case "$1" in
+		si|on|activar)
+			copiar_herramienta
+			mkdir -p "$MT5MAC_AGENTES"
+			cat >"$AGENTE" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$ETIQUETA</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>$MT5MAC_BASE/bin/mt5mac</string>
+		<string>-i</string>
+		<string>$INSTANCIA</string>
+		<string>abrir</string>
+		<string>--vigilar</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>StandardOutPath</key>
+	<string>$LOG_INST</string>
+	<key>StandardErrorPath</key>
+	<string>$LOG_INST</string>
+</dict>
+</plist>
+EOF
+			bien "MetaTrader 5 ($INSTANCIA) se abrirá vigilado al iniciar sesión en este Mac"
+			;;
+		no|off|desactivar)
+			if command -v launchctl >/dev/null 2>&1; then
+				launchctl bootout "gui/$uid/$ETIQUETA" >/dev/null 2>&1 || launchctl unload "$AGENTE" >/dev/null 2>&1
+			fi
+			rm -f "$AGENTE"
+			bien "ya no se abre al iniciar sesión"
+			;;
+		"")
+			if [ -f "$AGENTE" ]; then echo "si"; else echo "no"; fi
+			;;
+		*) fallo "uso: mt5mac inicio-sesion si|no" ;;
+	esac
+}
+
+# --------------------------------------------------------------------------------
+# Copias de seguridad
+# --------------------------------------------------------------------------------
+
+# Carpeta del usuario de Windows dentro del prefijo (drive_c/users/NOMBRE).
+dir_usuario_windows() {
+	local d
+	[ -d "$PREFIJO/drive_c/users" ] || return 1
+	if [ -n "$USER" ] && [ -d "$PREFIJO/drive_c/users/$USER" ]; then
+		printf '%s\n' "$PREFIJO/drive_c/users/$USER"
+		return 0
+	fi
+	for d in "$PREFIJO/drive_c/users"/*; do
+		case "$(basename "$d")" in Public|public|crossover) continue ;; esac
+		[ -d "$d" ] && { printf '%s\n' "$d"; return 0; }
+	done
+	return 1
+}
+
+COPIAS_DIR() { printf '%s\n' "$MT5MAC_BASE/copias/$INSTANCIA"; }
+
+# Copia de los datos de MT5: MQL5 (asesores, indicadores, scripts), perfiles,
+# plantillas, configuración y cuentas. Sin el historial de cotizaciones (bases),
+# que MT5 vuelve a descargar, salvo con --completa.
+cmd_copia() {
+	local completa=no u dir arch lista n guardar t
+	[ "$1" = --completa ] && completa=si
+	u=$(dir_usuario_windows) || fallo "no hay datos que copiar en la instancia $INSTANCIA"
+	dir=$(COPIAS_DIR)
+	mkdir -p "$dir"
+	arch="$dir/mt5-$INSTANCIA-$(date '+%Y%m%d-%H%M%S').tar.gz"
+	lista="$INST/copia.lista"
+	: >"$lista"
+	[ -d "$u/AppData/Roaming/MetaQuotes" ] && echo "AppData/Roaming/MetaQuotes" >>"$lista"
+	# Instalación en modo /portable: los datos están junto al terminal.
+	t=$(terminal_ruta 2>/dev/null)
+	if [ -n "$t" ]; then
+		local td
+		td=$(dirname "$t")
+		for n in MQL5 Profiles Config; do
+			[ -d "$td/$n" ] && echo "PORTABLE/$n" >>"$lista"
+		done
+	fi
+	[ -s "$lista" ] || fallo "no se encontraron datos de MT5 que copiar"
+	msg "Haciendo copia de seguridad de los datos de MT5..."
+	local excl=""
+	if [ $completa = no ]; then
+		excl="--exclude=*/bases/* --exclude=*/logs/* --exclude=*/Tester/* --exclude=*/MQL5/Logs/*"
+	fi
+	local tmp="$INST/copia.tmp"
+	rm -rf "$tmp"
+	mkdir -p "$tmp"
+	if grep -q '^AppData' "$lista"; then
+		ln -s "$u/AppData" "$tmp/AppData"
+	fi
+	if grep -q '^PORTABLE' "$lista"; then
+		ln -s "$(dirname "$t")" "$tmp/PORTABLE"
+	fi
+	# shellcheck disable=SC2086,SC2046
+	if ! (cd "$tmp" && tar -czhf "$arch.part" $excl $(cat "$lista")); then
+		rm -rf "$tmp" "$arch.part"
+		fallo "no se pudo hacer la copia"
+	fi
+	rm -rf "$tmp" "$lista"
+	mv -f "$arch.part" "$arch"
+	bien "copia guardada: $arch ($(du -h "$arch" | awk '{print $1}'))"
+	# Solo se guardan las últimas N copias.
+	guardar=$(conf_leer COPIAS_A_GUARDAR 10)
+	case "$guardar" in ''|*[!0-9]*) guardar=10 ;; esac
+	n=0
+	# shellcheck disable=SC2012
+	ls -1t "$dir"/mt5-"$INSTANCIA"-*.tar.gz 2>/dev/null | while read -r f; do
+		n=$((n + 1))
+		[ $n -gt "$guardar" ] && rm -f "$f"
+	done
+	return 0
+}
+
+cmd_copias() {
+	local dir
+	dir=$(COPIAS_DIR)
+	# shellcheck disable=SC2012
+	ls -1t "$dir"/*.tar.gz 2>/dev/null || echo "(no hay copias de la instancia $INSTANCIA)"
+}
+
+cmd_restaurar() {
+	local arch=$1 u t
+	if [ -z "$arch" ] || [ "$arch" = ultima ]; then
+		# shellcheck disable=SC2012
+		arch=$(ls -1t "$(COPIAS_DIR)"/*.tar.gz 2>/dev/null | head -n 1)
+		[ -n "$arch" ] || fallo "no hay copias que restaurar"
+	fi
+	[ -f "$arch" ] || fallo "no existe $arch"
+	tar -tzf "$arch" >/dev/null 2>&1 || fallo "la copia $arch está dañada"
+	u=$(dir_usuario_windows) || fallo "la instancia $INSTANCIA no tiene Windows creado; instálala primero"
+	# También el MT5 que abre solo el instalador (sin cerrojo): si siguiera abierto,
+	# al salir escribiría su configuración encima de la restaurada.
+	cmd_cerrar >/dev/null
+	msg "Restaurando $(basename "$arch")..."
+	if tar -tzf "$arch" | grep -q '^AppData/'; then
+		tar -xzf "$arch" -C "$u" AppData || fallo "no se pudo restaurar"
+	fi
+	if tar -tzf "$arch" | grep -q '^PORTABLE/'; then
+		t=$(terminal_ruta) || fallo "la copia es de una instalación portable; instala MT5 primero"
+		local tmp="$INST/restaurar.tmp"
+		rm -rf "$tmp"; mkdir -p "$tmp"
+		tar -xzf "$arch" -C "$tmp" PORTABLE && cp -Rf "$tmp/PORTABLE/." "$(dirname "$t")/"
+		rm -rf "$tmp"
+	fi
+	bien "datos restaurados"
+}
+
+# --------------------------------------------------------------------------------
+# Instalar, reparar, estado, diagnóstico, desinstalar
+# --------------------------------------------------------------------------------
+
+cmd_instalar() {
+	local instalador="" motor="" forzar=no app=si
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--instalador) instalador=$2; shift ;;
+			--motor) motor=$2; shift ;;
+			--retina) conf_crear; conf_poner RETINA "$2"; shift ;;
+			--sin-webview2) conf_crear; conf_poner WEBVIEW2 no ;;
+			--sin-app) app=no ;;
+			--forzar) forzar=si ;;
+			*) fallo "opción desconocida para instalar: $1 (mt5mac ayuda)" ;;
+		esac
+		shift
+	done
+
+	echo "${C_NE}MT5 Mac $VERSION_MT5MAC${C_FIN}: MetaTrader 5 en macOS con Apple Silicon (instancia: $INSTANCIA)"
+	comprobar_mac
+	if es_apple_silicon; then
+		bien "Mac con Apple Silicon, macOS $(version_macos)"
+	else
+		bien "Mac con Intel, macOS $(version_macos) (no hace falta Rosetta)"
+	fi
+	asegurar_rosetta
+	local libre
+	libre=$(espacio_libre_mb "$MT5MAC_BASE")
+	if [ -n "$libre" ] && [ "$libre" -lt "$ESPACIO_MINIMO_MB" ]; then
+		fallo "hacen falta unos $ESPACIO_MINIMO_MB MB libres y hay $libre MB"
+	fi
+	mkdir -p "$MT5MAC_BASE" "$MT5MAC_LOGS" "$INST"
+	copiar_herramienta
+	conf_crear
+
+	if [ -n "$motor" ]; then
+		motor_instalar "$motor"
+	elif ! motor_wine >/dev/null 2>&1; then
+		motor_instalar stable
+	else
+		bien "motor: $("$(motor_wine)" --version 2>/dev/null)"
+	fi
+
+	prefijo_crear
+	prefijo_ajustar
+	desactivar_app_nap
+
+	if terminal_buscar >/dev/null && [ $forzar = no ] && [ -z "$instalador" ]; then
+		bien "MetaTrader 5 ya estaba instalado"
+		local t
+		t=$(terminal_buscar)
+		conf_poner TERMINAL "${t#"$PREFIJO"/}"
+	else
+		mt5_instalar "$instalador"
+	fi
+
+	[ $app = si ] && cmd_app
+
+	echo
+	echo "${C_OK}Listo.${C_FIN} MetaTrader 5 está instalado en su propio Windows aislado."
+	echo "  Ábrelo con \"$NOMBRE_APP\" (Aplicaciones o Launchpad) o con:  mt5mac$( [ "$INSTANCIA" != principal ] && printf ' -i %s' "$INSTANCIA") abrir"
+	echo "  Abrir al iniciar sesión:   mt5mac$( [ "$INSTANCIA" != principal ] && printf ' -i %s' "$INSTANCIA") inicio-sesion si"
+	echo "  Herramienta:               $MT5MAC_BASE/bin/mt5mac"
+	echo "  Si el instalador ha abierto MT5, inicia sesión con tu cuenta del bróker."
+}
+
+cmd_reparar() {
+	local fondo=no
+	[ "$1" = --a-fondo ] && fondo=si
+	comprobar_mac
+	asegurar_rosetta
+	mkdir -p "$INST"
+	conf_crear
+	esta_abierto && cmd_cerrar
+	msg "Cerrando procesos de Windows que hayan quedado..."
+	wineserver_ejecutar -k 2>/dev/null
+	rm -f "$PID_INST" "$PARAR_INST"
+	copiar_herramienta
+	desactivar_app_nap
+
+	if ! motor_wine >/dev/null 2>&1 || [ -z "$(wine_version_mayor "$(motor_wine)")" ]; then
+		aviso "el motor falta o no arranca; se vuelve a descargar"
+		rm -f "$MOTOR_DIR/actual"
+		motor_instalar stable
+	fi
+
+	if [ $fondo = si ] && prefijo_listo; then
+		local copia="" viejo
+		if dir_usuario_windows >/dev/null; then
+			( cmd_copia ) && copia=$(ls -1t "$(COPIAS_DIR)"/*.tar.gz 2>/dev/null | head -n 1)
+		fi
+		viejo="$INST/prefijo.roto-$(date '+%Y%m%d-%H%M%S')"
+		msg "Apartando el Windows dañado en $viejo"
+		mv "$PREFIJO" "$viejo"
+		conf_poner TERMINAL ""
+		prefijo_crear
+		prefijo_ajustar
+		mt5_instalar ""
+		[ -n "$copia" ] && cmd_restaurar "$copia"
+		echo "Cuando compruebes que todo va bien, puedes borrar $viejo"
+	else
+		prefijo_crear
+		msg "Poniendo al día el Windows de la instancia..."
+		con_limite 600 wine_ejecutar wineboot -u >>"$LOG_INST" 2>&1
+		wineserver_ejecutar -w
+		prefijo_ajustar
+		if ! terminal_buscar >/dev/null; then
+			aviso "falta MetaTrader 5; se vuelve a instalar (tus datos se conservan)"
+			conf_poner TERMINAL ""
+			mt5_instalar ""
+		fi
+	fi
+	cmd_app
+	bien "reparación terminada. Si sigue fallando: mt5mac reparar --a-fondo  (y mira mt5mac diagnostico)"
+}
+
+cmd_estado() {
+	local w t
+	echo "Instancia:      $INSTANCIA"
+	if w=$(motor_wine 2>/dev/null); then
+		echo "Motor:          $("$w" --version 2>/dev/null || echo 'no arranca') ($(motor_bin))"
+	else
+		echo "Motor:          no instalado"
+	fi
+	if prefijo_listo; then echo "Windows:        $PREFIJO"; else echo "Windows:        sin crear"; fi
+	if t=$(terminal_ruta 2>/dev/null); then echo "MetaTrader 5:   ${t#"$PREFIJO"/}"; else echo "MetaTrader 5:   no instalado"; fi
+	if esta_abierto; then echo "Abierto:        sí (pid $(cat "$PID_INST"))"; else echo "Abierto:        no"; fi
+	echo "Vigilado:       $(conf_leer VIGILAR si)"
+	echo "Al iniciar:     $(cmd_inicio_sesion)"
+	if [ -d "$APP" ]; then echo "App:            $APP"; else echo "App:            no creada (mt5mac app)"; fi
+	echo "Copias:         $(ls -1 "$(COPIAS_DIR)"/*.tar.gz 2>/dev/null | wc -l | tr -d ' ') en $(COPIAS_DIR)"
+	echo "Registro:       $LOG_INST"
+}
+
+cmd_diagnostico() {
+	local inf="$MT5MAC_LOGS/diagnostico-$INSTANCIA.txt" w
+	mkdir -p "$MT5MAC_LOGS"
+	{
+		echo "Diagnóstico de mt5mac $VERSION_MT5MAC - $(ahora)"
+		echo
+		echo "== Mac"
+		echo "macOS:            $(version_macos) ($(sw_vers -buildVersion 2>/dev/null))"
+		echo "Procesador:       $(sysctl -n machdep.cpu.brand_string 2>/dev/null) ($(uname -m))"
+		if es_apple_silicon; then
+			echo "Apple Silicon:    sí"
+			if rosetta_lista; then echo "Rosetta 2:        instalado"; else echo "Rosetta 2:        FALTA (mt5mac instalar lo instala)"; fi
+		else
+			echo "Apple Silicon:    no"
+		fi
+		echo "Memoria:          $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )) GB"
+		echo "Espacio libre:    $(espacio_libre_mb "$MT5MAC_BASE") MB"
+		if pantalla_retina; then echo "Pantalla Retina:  sí"; else echo "Pantalla Retina:  no"; fi
+		echo
+		echo "== Emulador"
+		cmd_estado
+		if w=$(motor_wine 2>/dev/null); then
+			if [ -z "$(wine_version_mayor "$w")" ]; then echo "PROBLEMA: el motor no arranca"; fi
+		fi
+		echo
+		echo "== Configuración"
+		grep -v '^#' "$CONF" 2>/dev/null
+		echo
+		echo "== Procesos de Wine"
+		ps -axo pid,etime,command 2>/dev/null | grep -i -e 'wine' -e 'terminal64' | grep -v grep | sed "s#$HOME#~#g" | cut -c1-160
+		echo
+		echo "== Últimas líneas del registro ($LOG_INST)"
+		tail -n 40 "$LOG_INST" 2>/dev/null | sed "s#$HOME#~#g"
+	} >"$inf" 2>&1
+	cat "$inf"
+	echo
+	echo "Guardado en: $inf  (no contiene contraseñas ni datos de tus cuentas)"
+}
+
+cmd_config() {
+	local k=$1 v=$2
+	if [ -z "$k" ]; then
+		grep -v '^#' "$CONF" 2>/dev/null || echo "(la instancia $INSTANCIA no tiene configuración todavía)"
+		return 0
+	fi
+	case " $CLAVES_CONF " in *" $k "*) ;; *) fallo "clave desconocida: $k (válidas: $CLAVES_CONF)" ;; esac
+	if [ $# -lt 2 ]; then
+		conf_leer "$k" "$(conf_por_defecto "$k")"
+		return 0
+	fi
+	case "$k" in
+		RETINA) case "$v" in auto|si|no) ;; *) fallo "RETINA: auto, si o no" ;; esac ;;
+		CMD_COMO_CTRL|VIGILAR|MANTENER_DESPIERTO|WEBVIEW2|DEPURAR) case "$v" in si|no) ;; *) fallo "$k: si o no" ;; esac ;;
+		MAX_REINICIOS|COPIAS_A_GUARDAR) case "$v" in ''|*[!0-9]*) fallo "$k: un número" ;; esac ;;
+	esac
+	conf_crear
+	conf_poner "$k" "$v"
+	bien "$k=$v"
+	case "$k" in
+		RETINA|CMD_COMO_CTRL)
+			if prefijo_listo && motor_wine >/dev/null 2>&1; then
+				if esta_abierto; then
+					aviso "se aplicará la próxima vez que abras MT5"
+					echo "$k" >"$INST/ajustes.pendientes"
+				else
+					prefijo_ajustar
+				fi
+			fi
+			;;
+	esac
+}
+
+cmd_desinstalar() {
+	local todo=no i
+	[ "$1" = --todo ] && todo=si
+	if [ $todo = si ]; then
+		preguntar "Se borrará TODO (motor, todas las instancias, sus datos y copias de seguridad). ¿Seguro?" n || exit 0
+		for i in $(lista_instancias); do
+			fijar_instancia "$i"
+			esta_abierto && cmd_cerrar
+			wineserver_ejecutar -k 2>/dev/null
+			cmd_inicio_sesion no >/dev/null
+			rm -rf "$APP"
+		done
+		rm -rf "$MT5MAC_BASE" "$MT5MAC_LOGS"
+		bien "MT5 Mac desinstalado por completo"
+		return 0
+	fi
+	preguntar "Se borrará la instancia '$INSTANCIA' con su Windows y su MetaTrader 5 (antes se hace una copia de tus datos). ¿Seguro?" n || exit 0
+	esta_abierto && cmd_cerrar
+	if dir_usuario_windows >/dev/null 2>&1; then
+		( cmd_copia ) || aviso "no se pudo copiar; se sigue"
+	fi
+	wineserver_ejecutar -k 2>/dev/null
+	cmd_inicio_sesion no >/dev/null
+	rm -rf "$APP" "$INST"
+	bien "instancia '$INSTANCIA' borrada. Sus copias siguen en $(COPIAS_DIR)"
+}
+
+cmd_motor() {
+	local orden=${1:-estado} i
+	case "$orden" in
+		estado)
+			if motor_wine >/dev/null 2>&1; then
+				echo "Actual:   $("$(motor_wine)" --version 2>/dev/null) ($(motor_bin))"
+			else
+				echo "Actual:   ninguno"
+			fi
+			[ -f "$MOTOR_DIR/anterior" ] && echo "Anterior: $(cat "$MOTOR_DIR/anterior")"
+			;;
+		instalar|actualizar)
+			for i in $(lista_instancias); do
+				( fijar_instancia "$i"; esta_abierto ) && fallo "cierra antes MetaTrader 5 (instancia $i): mt5mac -i $i cerrar"
+			done
+			motor_instalar "${2:-stable}"
+			motor_poner_al_dia
+			;;
+		volver)
+			[ -f "$MOTOR_DIR/anterior" ] || fallo "no hay motor anterior"
+			local a
+			a=$(cat "$MOTOR_DIR/anterior")
+			[ -d "$a" ] || fallo "el motor anterior ya no existe ($a)"
+			cp -f "$MOTOR_DIR/actual" "$MOTOR_DIR/anterior.tmp"
+			cp -f "$MOTOR_DIR/anterior" "$MOTOR_DIR/actual"
+			mv -f "$MOTOR_DIR/anterior.tmp" "$MOTOR_DIR/anterior"
+			bien "se vuelve al motor $a"
+			motor_poner_al_dia
+			;;
+		limpiar)
+			local actual anterior d
+			actual=$(cat "$MOTOR_DIR/actual" 2>/dev/null)
+			anterior=$(cat "$MOTOR_DIR/anterior" 2>/dev/null)
+			for d in "$MOTOR_DIR"/*/; do
+				d=${d%/}
+				[ "$(basename "$d")" = descargas ] && continue
+				case "$actual/" in "$d"/*) continue ;; esac
+				case "$anterior/" in "$d"/*) continue ;; esac
+				rm -rf "$d" && bien "borrado $(basename "$d")"
+			done
+			rm -rf "$MOTOR_DIR/descargas"
+			;;
+		*) fallo "uso: mt5mac motor [estado|actualizar [stable|devel|staging|URL|RUTA]|volver|limpiar]" ;;
+	esac
+}
+
+# Tras cambiar de motor, cada Windows se pone al día con wineboot -u.
+motor_poner_al_dia() {
+	local i
+	for i in $(lista_instancias); do
+		(
+			fijar_instancia "$i"
+			prefijo_listo || exit 0
+			msg "Poniendo al día la instancia $i con el nuevo motor..."
+			con_limite 600 wine_ejecutar wineboot -u >>"$LOG_INST" 2>&1
+			wineserver_ejecutar -w
+		)
+	done
+}
+
+cmd_carpeta() {
+	local u d
+	u=$(dir_usuario_windows) || fallo "la instancia $INSTANCIA no está instalada"
+	d="$u/AppData/Roaming/MetaQuotes/Terminal"
+	[ -d "$d" ] || d=$(dirname "$(terminal_ruta)")
+	echo "$d"
+	command -v open >/dev/null 2>&1 && open "$d"
+}
+
+cmd_instancias() {
+	local i
+	for i in $(lista_instancias); do
+		(
+			fijar_instancia "$i"
+			local e="cerrada"
+			esta_abierto && e="abierta"
+			terminal_ruta >/dev/null 2>&1 || e="sin instalar"
+			printf '%-20s %s\n' "$i" "$e"
+		)
+	done
+}
+
+cmd_ayuda() {
+	cat <<'EOF'
+mt5mac: MetaTrader 5 en Mac con Apple Silicon (Wine propio + Rosetta 2)
+
+Uso: mt5mac [-i INSTANCIA] ORDEN [opciones]
+
+  instalar [opciones]        Instala todo: Rosetta 2, el motor, un Windows 10
+                             aislado, MetaTrader 5 y la app "MT5 Mac".
+      --instalador RUTA|URL  instalador de tu bróker en vez del de MetaQuotes
+      --motor ORIGEN         stable (por defecto), devel, staging, URL de un
+                             .tar.xz o una .app/carpeta de Wine que ya tengas
+      --retina auto|si|no    texto nítido en pantallas Retina
+      --sin-webview2         no instalar Microsoft Edge WebView2
+      --sin-app              no crear la app en ~/Applications
+      --forzar               reinstalar MT5 aunque ya esté
+  abrir [--vigilar|--sin-vigilar]
+                             Abre MT5. Vigilado: si se cae, se vuelve a abrir.
+  cerrar                     Cierra MT5 guardando perfiles y configuración.
+  estado                     Cómo está la instancia.
+  diagnostico                Informe para encontrar problemas.
+  reparar [--a-fondo]        Cierra procesos colgados, pone al día el Windows y
+                             reinstala lo que falte. --a-fondo: Windows nuevo
+                             con tus datos (copia y restauración automáticas).
+  copia [--completa]         Copia de seguridad de los datos de MT5 (MQL5,
+                             perfiles, cuentas). --completa: con el historial.
+  copias                     Lista las copias.
+  restaurar [ARCHIVO|ultima] Restaura una copia.
+  inicio-sesion si|no        Abrir MT5 vigilado al iniciar sesión en el Mac.
+  app                        Vuelve a crear la app en ~/Applications.
+  carpeta                    Abre en Finder la carpeta de datos (MQL5...).
+  config [CLAVE [VALOR]]     Ver o cambiar la configuración de la instancia.
+  motor [estado|actualizar [ORIGEN]|volver|limpiar]
+                             El motor Wine: actualizarlo o volver al anterior.
+  instancias                 Lista las instancias (p. ej. una por bróker).
+  wine ARGS...               Ejecuta Wine en la instancia (uso avanzado).
+  winecfg                    Configuración de Wine de la instancia.
+  desinstalar [--todo]       Borra la instancia (o todo el emulador).
+  version | ayuda
+
+Instancias: cada una es un Windows separado con su propio MT5. Por defecto se
+usa "principal". Ejemplo:  mt5mac -i broker2 instalar --instalador ~/Downloads/broker5setup.exe
+
+Datos:     ~/Library/Application Support/MT5Mac
+Registros: ~/Library/Logs/MT5Mac
+EOF
+}
+
+# --------------------------------------------------------------------------------
+# Principal
+# --------------------------------------------------------------------------------
+
+principal() {
+	local inst=${MT5MAC_INSTANCIA:-principal} orden a resto
+	# -s (responder que sí a todo) vale en cualquier posición.
+	resto=()
+	for a in "$@"; do
+		case "$a" in
+			-s|--si) MT5MAC_SI=1 ;;
+			*) resto+=("$a") ;;
+		esac
+	done
+	set -- "${resto[@]}"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			-i|--instancia)
+				[ $# -ge 2 ] || fallo "falta el nombre de la instancia tras $1"
+				inst=$2; shift 2 ;;
+			*) break ;;
+		esac
+	done
+	orden=${1:-ayuda}
+	[ $# -gt 0 ] && shift
+	fijar_instancia "$inst"
+
+	# Ajustes que se cambiaron con MT5 abierto: se aplican al volver a abrirlo.
+	case "$orden" in
+		abrir|open|start|vigilar|app-abrir)
+			if [ -f "$INST/ajustes.pendientes" ] && ! esta_abierto && prefijo_listo; then
+				rm -f "$INST/ajustes.pendientes"
+				prefijo_ajustar >>"$LOG_INST" 2>&1
+			fi
+			;;
+	esac
+
+	case "$orden" in
+		instalar|install) cmd_instalar "$@" ;;
+		abrir|open|start) cmd_abrir "$@" ;;
+		vigilar) cmd_abrir --vigilar ;;
+		cerrar|close|stop) cmd_cerrar ;;
+		estado|status) cmd_estado ;;
+		diagnostico|diagnóstico|doctor) cmd_diagnostico ;;
+		reparar|repair) cmd_reparar "$@" ;;
+		copia|backup) cmd_copia "$@" ;;
+		copias|backups) cmd_copias ;;
+		restaurar|restore) cmd_restaurar "$@" ;;
+		inicio-sesion|inicio-sesión|login) cmd_inicio_sesion "$@" ;;
+		app) cmd_app ;;
+		app-abrir) cmd_app_abrir ;;
+		carpeta|folder) cmd_carpeta ;;
+		config) cmd_config "$@" ;;
+		motor|engine) cmd_motor "$@" ;;
+		instancias|instances) cmd_instancias ;;
+		wine) wine_ejecutar "$@" ;;
+		winecfg) wine_ejecutar winecfg ;;
+		desinstalar|uninstall) cmd_desinstalar "$@" ;;
+		version|--version|-v) echo "mt5mac $VERSION_MT5MAC" ;;
+		ayuda|help|--help|-h) cmd_ayuda ;;
+		*) cmd_ayuda >&2; fallo "orden desconocida: $orden" ;;
+	esac
+}
+
+# Las pruebas cargan las funciones sin ejecutar nada (source).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	principal "$@"
+fi
