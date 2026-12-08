@@ -53,8 +53,8 @@ s = ['wait:escritorio listo', 'wait:red: IP', 'sleep:1'] + OPEN + ['wait:lumen l
      + ['shot:l-adjuntos', 'key:esc', 'sleep:0.4', 'type:Cuanto pesa el ancla del Zunzun?\n', 'wait:lumen rag ', 'sleep:3', 'shot:l-rag']
      # una imagen para el proximo mensaje
      + [at(940, 628), 'sleep:0.8', at(470, 257 + 30), 'sleep:0.6', 'key:ctrl-x', 'type:/sys/DOCS/RAG/foto.png\n', 'wait:lumen imagen foto.png 64x48', 'sleep:0.5', 'key:esc', 'sleep:0.4', 'type:Que ves en la foto?\n', 'wait:lumen enviadas 1 imagenes', 'sleep:3', 'shot:l-imagen']
-     # proveedor: Lyceum y vuelta a "Otro servidor" (el de la prueba) sin perder la clave
-     + [at(347, 19), 'sleep:0.8', at(431, 68), 'wait:lumen proveedor 1', 'sleep:0.8', 'shot:l-lyceum', at(555, 68), 'wait:lumen proveedor 2', 'sleep:0.5', 'key:esc', 'sleep:0.5',
+     # proveedor (menu del boton Proveedor: opciones de 26 px desde y=86): Lyceum y vuelta a "Otro servidor" (el de la prueba) sin perder la clave
+     + [at(347, 19), 'sleep:0.8', at(300, 68), 'sleep:0.6', 'shot:l-proveedores', at(300, 125), 'wait:lumen proveedor 1', 'sleep:0.8', 'shot:l-lyceum', at(300, 68), 'sleep:0.6', at(300, 151), 'wait:lumen proveedor 2', 'sleep:0.5', 'key:esc', 'sleep:0.5',
         'key:ctrl-l', 'sleep:1', 'type:prueba/modelo-oculto', 'sleep:0.6', 'shot:l-usar-modelo', at(80, 205), 'wait:lumen modelo prueba/modelo-oculto', 'sleep:0.5'] if img else []) + [
      'click:1105,781', 'sleep:1.5', 'shot:l-ingles',
      'click:1075,63', 'wait:(lumen) termino: 0', 'sleep:1'] + OPEN + ['wait:lumen listo, 1 chats', 'sleep:1', 'click:200,112', 'sleep:1', 'shot:l-reabierto']

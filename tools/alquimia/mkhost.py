@@ -6,8 +6,9 @@ import re, sys
 src, dst = sys.argv[1], sys.argv[2]
 txt = open(src, encoding='utf-8').read()
 # el bloque de sc5 y z_cycles (ARM y x86) se cambia por uno que compila en cualquier procesador
-a = txt.index('#ifdef __arm__\n/* llamada al sistema')
-b = txt.index('#endif', txt.index('__builtin_ia32_rdtsc', a)) + len('#endif')
+# (desde ZunzunOS 2.16 el bloque empieza por el de Linux: #if defined(Z_LINUX) ... #elif defined(__arm__) ... #else ... #endif)
+a = min(i for i in (txt.find('#if defined(Z_LINUX)'), txt.find('#ifdef __arm__\n/* llamada al sistema')) if i >= 0)
+b = txt.index('#endif', txt.rindex('__builtin_ia32_rdtsc')) + len('#endif')
 txt = txt[:a] + ('static inline long sc5(long n, long a, long b, long c, long d, long e) { (void)n; (void)a; (void)b; (void)c; (void)d; (void)e; return -38; }\n'
                  'u64 zh_cycles(void);\nstatic inline u64 z_cycles(void) { return zh_cycles(); }') + txt[b:]
 n = 0

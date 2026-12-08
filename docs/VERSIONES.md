@@ -3,6 +3,23 @@
 La cifra está en `user/lib/version.h` y sube con cada actualización que se graba en la memoria USB o se publica.
 Se ve en Acerca de y en la primera línea del registro de arranque (y por tanto en `DIAGNOST.TXT`).
 
+## 2.17 — 08/12/2026
+
+**LUMEN: DeepSeek y Qwen gratis, con más proveedores y salto automático** (docs/LUMEN.md):
+- Proveedores nuevos, cada uno con su clave y su modelo: **NVIDIA** (gratis con una cuenta de desarrollador, sin
+  tarjeta: DeepSeek V4.1 Flash, DeepSeek V4 Pro y Qwen 3.5), **Qwen Cloud** (Alibaba Model Studio, región Singapur:
+  Qwen4-Max, con cuota gratis para cuentas nuevas) y **DeepSeek** (API oficial, de pago y barata). Se eligen en Ajustes con
+  el botón **Proveedor ▼**.
+- Botón **DeepSeek y Qwen ▼** en Elegir modelo: los modelos de DeepSeek y Qwen de todos los proveedores en un menú, con
+  «gratis» o el precio y aviso si falta la clave. Botones **DeepSeek** y **Qwen** para filtrar la lista.
+- **Salto automático** (Ajustes, Sí/No): si un modelo gratis está saturado (429), ya no existe (404), falla el servidor,
+  tarda demasiado o no devuelve texto, LUMEN prueba otro gratis (primero de la misma familia, luego la otra, luego
+  `openrouter/free` y por último NVIDIA si tiene su clave) y lo dice debajo de la respuesta. Nunca salta desde Lyceum,
+  un servidor propio, Qwen Cloud ni DeepSeek, para no mandar a otro sitio lo que se quería privado o de pago.
+- Lista básica de OpenRouter al día: Qwen3.8 27B (free) y Qwen4 35B A3B. Cada proveedor guarda su lista de modelos.
+- Prueba en el anfitrion sin arrancar el sistema: `tools/lumen/prueba.sh` (proveedores falsos, 55 comprobaciones y
+  capturas). Arreglado `tools/alquimia/mkhost.py`, que no entendía el `z.h` de la 2.16.
+
 ## 2.16 — 03/12/2026
 
 **Sistema de 32 bits para PC antiguos** (Asus Eee PC 701, 900, 900A, 901, 1000, 1000H, 1001, 1005, 1015, y PC con
