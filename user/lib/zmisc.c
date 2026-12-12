@@ -6,6 +6,27 @@ static const char *cfg_find(const char *d, const char *k) { int l = strlen(k); f
 int z_cfg_get(const char *k, int def) { char *d = cfg_read(); const char *v = cfg_find(d, k); int r = v ? atoi(v) : def; free(d); return r; }
 void z_cfg_gets(const char *k, char *o, int cap) { char *d = cfg_read(); const char *v = cfg_find(d, k); o[0] = 0; if (v) { int i = 0; while (v[i] && v[i] != '\n' && i < cap - 1) { o[i] = v[i]; i++; } o[i] = 0; } free(d); }
 void z_cfg_sets(const char *k, const char *val) { char *d = cfg_read(); sb_t b = {0}; sb_s(&b, ""); int l = strlen(k), done = 0; for (char *p = d; *p;) { char *e = strchr(p, '\n'); int n = e ? e - p : (int)strlen(p); if (!strncmp(p, k, l) && p[l] == '=') { sb_f(&b, "%s=%s\n", k, val); done = 1; } else if (n) { sb_add(&b, p, n); sb_s(&b, "\n"); } if (!e) break; p = e + 1; } if (!done) sb_f(&b, "%s=%s\n", k, val); z_writefile(CFG, b.p, b.n); free(b.p); free(d); }
+/* zona horaria (nombre IANA) del reloj del equipo; vacio si no se sabe */
+const char *const z_zonas[] = {"Europe/Madrid", "Atlantic/Canary", "Europe/Lisbon", "Europe/London", "Europe/Paris", "Europe/Athens", "America/Mexico_City", "America/Guatemala", "America/Havana", "America/Bogota", "America/Lima", "America/Caracas", "America/La_Paz", "America/Santiago", "America/Argentina/Buenos_Aires", "America/Montevideo", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "UTC", 0};
+void z_zona(char *o, int cap) { z_cfg_gets("zona", o, cap); for (int i = 0; z_zonas[i]; i++) if (!strcmp(o, z_zonas[i])) return; strncpy0(o, TH.lang ? "" : z_zonas[0], cap); }
+/* minutos que hay que sumar a la hora universal (t, en minutos desde 1970) en una zona de z_zonas. Hora de verano: E europea, U de Estados Unidos, C de Cuba, H de Chile */
+static long zdia(int y, int m, int d) { y -= m <= 2; int e = y / 400, ye = y - e * 400, dy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; return e * 146097L + ye * 365 + ye / 4 - ye / 100 + dy - 719468; }
+static long zdom(int y, int m, int d) { long x = zdia(y, m, d); return x + (7 - (x + 4) % 7) % 7; }   /* primer domingo desde ese dia */
+int z_zona_min(const char *zona, long t) {
+    static const struct { int min; char r; } Z[] = {{60, 'E'}, {0, 'E'}, {0, 'E'}, {0, 'E'}, {60, 'E'}, {120, 'E'}, {-360, 0}, {-360, 0}, {-300, 'C'}, {-300, 0}, {-300, 0}, {-240, 0}, {-240, 0}, {-240, 'H'}, {-180, 0}, {-180, 0}, {-300, 'U'}, {-360, 'U'}, {-420, 'U'}, {-480, 'U'}, {0, 0}};
+    int i = 0; while (z_zonas[i] && strcmp(zona, z_zonas[i])) i++; if (!z_zonas[i]) return 0; int b = Z[i].min, y = 1970 + t / 525960; long a, c;   /* el ano puede bailar un dia en Nochevieja: da igual, ninguna regla cambia entonces */
+    switch (Z[i].r) {
+    case 'E': a = zdom(y, 3, 25) * 1440 + 60; c = zdom(y, 10, 25) * 1440 + 60; return b + (t >= a && t < c ? 60 : 0);
+    case 'U': a = zdom(y, 3, 8) * 1440 + 120 - b; c = zdom(y, 11, 1) * 1440 + 60 - b; return b + (t >= a && t < c ? 60 : 0);
+    case 'C': a = zdom(y, 3, 8) * 1440 - b; c = zdom(y, 11, 1) * 1440 - b; return b + ((t >= a || y == 2027) && (t < c || y == 2026) ? 60 : 0);   /* el invierno de 2026 a 2027 Cuba sigue con la de verano */
+    case 'H': a = zdom(y, 4, 2) * 1440 + 180; c = zdom(y, 9, 2) * 1440 + 240; return b + (t < a || t >= c ? 60 : 0);
+    } return b;
+}
+/* 1 si el reloj de este equipo lleva la hora universal, como lo deja Linux. Se guarda por equipo: la misma memoria USB se usa en varios */
+int z_reloj_utc(int pon) { zsys s; z_sysinfo(&s); char k[20] = "utc_"; for (int i = 0; i < 6; i++) { k[4 + 2 * i] = "0123456789abcdef"[s.hwmac[i] >> 4]; k[5 + 2 * i] = "0123456789abcdef"[s.hwmac[i] & 15]; } k[16] = 0; if (pon >= 0) z_cfg_set(k, pon); return z_cfg_get(k, 0) == 1; }
+void z_reloj(void) {
+    int hay = z_rtc_desfase(0, 0), min = 0; if (z_reloj_utc(-1)) { char z[48]; z_zona(z, 48); u32 u[6]; z_time(u); min = z_zona_min(z, zdia(u[5], u[4], u[3]) * 1440 + u[2] * 60 + u[1] - hay); } if (min != hay) z_rtc_desfase(1, min);
+}
 void z_cfg_set(const char *k, int v) { char t[16]; snprintf(t, 16, "%d", v); z_cfg_sets(k, t); }
 int z_trash(const char *path) {
     if (path[0] != '/') return -22; const char *s = strchr(path + 1, '/'); if (!s) return -22; char vol[40]; int vl = MIN((int)(s - path), 39); memcpy(vol, path, vl); vol[vl] = 0;
@@ -44,13 +65,14 @@ const zapp z_apps[] = {
     {"Alquimia","alquimia",0xEA580C,"Au",5},
 #if !defined(__arm__) && !defined(__i386__)
     {"Néctar","nectar",0xD97706,"N>",5},
+    {"Firefox","polen",0xEA580C,"Ff",2},   /* el ultimo: solo sale en los menus si esta instalado (z_firefox) */
 #endif
 };
 const int z_napps = sizeof z_apps / sizeof z_apps[0];
 int z_hidden(const char *bin) { char h[400], k[24]; z_cfg_gets("ocultos", h, 400); snprintf(k, 24, ",%s,", bin); char w[404]; snprintf(w, 404, ",%s,", h); return strstr(w, k) != 0; }
 void z_set_hidden(const char *bin, int hide) { char h[400], o[420] = ""; z_cfg_gets("ocultos", h, 400); char *p = h; while (*p) { char *c = strchr(p, ','); if (c) *c = 0; if (*p && strcmp(p, bin)) { if (o[0]) strcat(o, ","); strcat(o, p); } if (!c) break; p = c + 1; } if (hide) { if (o[0]) strcat(o, ","); strcat(o, bin); } z_cfg_sets("ocultos", o); }
 static int z_iext(const char *p, const char *e) { return z_ends(p, e); }
-const char *z_app_for(const char *p) { if (z_iext(p, ".png") || z_iext(p, ".bmp") || z_iext(p, ".jpg") || z_iext(p, ".jpeg") || z_iext(p, ".gif")) return "viewer"; if (z_iext(p, ".wav") || z_iext(p, ".mp3")) return "player"; if (z_iext(p, ".avi")) return "video"; if (z_iext(p, ".zip") || z_iext(p, ".tar") || z_iext(p, ".gz") || z_iext(p, ".tgz")) return "alquimia"; if (z_iext(p, ".htm") || z_iext(p, ".html")) return "apps"; if (z_iext(p, ".zes") || z_iext(p, ".docx") || z_iext(p, ".odt") || z_iext(p, ".rtf")) return "escritor"; if (z_iext(p, ".xlsx") || z_iext(p, ".csv")) return "hoja"; if (z_iext(p, ".zdp")) return "diapos"; if (z_iext(p, ".pdf")) return "pdf";
+const char *z_app_for(const char *p) { if (z_iext(p, ".png") || z_iext(p, ".bmp") || z_iext(p, ".jpg") || z_iext(p, ".jpeg") || z_iext(p, ".gif")) return "viewer"; if (z_iext(p, ".wav") || z_iext(p, ".mp3")) return "player"; if (z_iext(p, ".avi")) return "video"; if (z_iext(p, ".zpk")) return "polen"; if (z_iext(p, ".zip") || z_iext(p, ".tar") || z_iext(p, ".gz") || z_iext(p, ".tgz")) return "alquimia"; if (z_iext(p, ".htm") || z_iext(p, ".html")) return "apps"; if (z_iext(p, ".zes") || z_iext(p, ".docx") || z_iext(p, ".odt") || z_iext(p, ".rtf")) return "escritor"; if (z_iext(p, ".xlsx") || z_iext(p, ".csv")) return "hoja"; if (z_iext(p, ".zdp")) return "diapos"; if (z_iext(p, ".pdf")) return "pdf";
 #if !defined(__arm__) && !defined(__i386__)
     if (z_iext(p, ".exe")) return "nectar";
 #endif
@@ -97,7 +119,18 @@ int z_rules_load(void) { char *t = z_readfile(RULES, 0); int n = 0; z_guard(0, "
     if (!t) { static const char *def[] = {"browser", "correo", "lumen", "apps"}; for (int i = 0; i < 4; i++) { z_guard(0, def[i], 1); n++; } return n; }
     for (char *p = t; p && *p; ) { char *e = strchr(p, '\n'); if (e) *e = 0; char *q = strchr(p, '='); if (q) { *q = 0; z_guard(0, p, atoi(q + 1)); n++; } p = e ? e + 1 : 0; } free(t); return n; }
 int z_rules_save(void) { zrule r[64]; int n = z_guard(1, r, 64); if (n < 0) return n; char b[64 * 32]; int l = 0; for (int i = 0; i < n; i++) l += snprintf(b + l, sizeof b - l, "%s=%u\n", r[i].name, r[i].pol); int e = z_writefile(RULES, b, l); z_sync(); return e; }
-const char *z_app_name(const char *bin) { for (int i = 0; i < z_napps; i++) if (!strcmp(z_apps[i].bin, bin)) return tr(z_apps[i].name); return bin; }
+int z_firefox(void) { zdirent d; return !z_stat("/sys/PROGRAMAS/FIREFOX.ZPK", &d); }
+/* Firefox (Polen) guarda sus datos al cerrarse: antes de apagar o reiniciar se le pide que se cierre y se le espera, 25 s como mucho */
+static int ff_pid(void) { zproc p[64]; int n = z_procs(p, 64); for (int i = 0; i < n; i++) if (!strcmp(p[i].name, "polen")) return p[i].pid; return 0; }
+/* informe del equipo y registro del sistema en /sys/DIAGNOST.TXT: lo guardan el escritorio y Polen */
+void z_diag(void) { zdirent d; if (z_stat("/sys", &d)) return; char *b = malloc(90000); if (!b) return; int n = snprintf(b, 2000, "ZunzunOS diagnostico\nPCI:\n"); zpci p[64]; int k = z_pci(p, 64); for (int i = 0; i < k; i++) n += snprintf(b + n, 80, "%02x:%02x.%d %04x:%04x clase %02x.%02x.%02x\n", p[i].bus, p[i].dev, p[i].fn, p[i].vendor, p[i].device, p[i].cls, p[i].sub, p[i].pif); n += snprintf(b + n, 40, "\nREGISTRO:\n"); n += z_dmesg(b + n, 65536); z_writefile("/sys/DIAGNOST.TXT", b, n); free(b); }
+void z_firefox_fin(void) {
+    int pid = ff_pid(); if (!pid) return; zwininfo w[32]; int n = zw_list(w, 32); zsys s; z_sysinfo(&s); z_log("[zz] apagado: cerrando Firefox"); for (int i = 0; i < n; i++) if (w[i].pid == pid) zw_op(w[i].id, 5, CLOSE_APAGAR_YA, 0);
+    zwin *d = zw_new("ZunzunOS", ((int)s.scr_w - 420) / 2, ((int)s.scr_h - 90) / 2, 420, 90, WF_DECOR); if (d) { g_clear(d, UI_BG); g_text(d, 20, 22, _("Cerrando Firefox y guardando sus datos..."), UI_TEXT); zw_present(d); }
+    u64 t = z_ms(); while (ff_pid() == pid && z_ms() - t < 25000) z_sleep(100); if (d) zw_close(d);
+}
+/* "zpk.nombre": un paquete de programas de Linux, tal como lo anota la guardia de red */
+const char *z_app_name(const char *bin) { static char z[24]; if (!strncmp(bin, "zpk.", 4) && bin[4]) { strncpy0(z, bin + 4, 24); if (z[0] >= 'a' && z[0] <= 'z') z[0] &= ~32; return z; } for (int i = 0; i < z_napps; i++) if (!strcmp(z_apps[i].bin, bin)) return tr(z_apps[i].name); return bin; }
 
 /* pide una frase sin mostrarla (puntos en lugar de letras). 1 si se acepto */
 int z_pass_dialog(const char *title, const char *msg, char *buf, int cap) { zsys s; z_sysinfo(&s); int w = 480, h = 150; zwin *d = zw_new(title, (s.scr_w - w) / 2, (s.scr_h - h) / 2, w, h, WF_DECOR); if (!d) return 0;

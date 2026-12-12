@@ -30,10 +30,16 @@ static u32 note(const char *app, u32 ip, int port, int proto, int verdict, const
     gl_t *g = &led[lpos]; lpos = (lpos + 1) % NL; memset(g, 0, sizeof *g); g->seq = ++lseq; g->t = now; g->t0 = now; strncpy0(g->app, app, 24); g->ip = ip; g->port = port; g->proto = proto; g->verdict = verdict; g->count = 1; if (host) strncpy0(g->host, host, 48); return g->seq; }
 void guard_bytes(u32 seq, u64 tx, u64 rx) { if (!seq) return; gl_t *g = 0; for (int k = 0; k < NL; k++) if (led[k].seq == seq) { g = &led[k]; break; } if (g) { g->tx += tx; g->rx += rx; } }
 
+/* los programas de Linux (Polen) pueden ponerse el nombre que quieran: para ellos la regla es la del paquete, no la del proceso */
+#ifdef __x86_64__
+extern const char *lx_guard_name(proc_t *p);
+#else
+static const char *lx_guard_name(proc_t *p) { return 0; }
+#endif
 /* 0 si puede salir (y *seq para el registro), E_ACCES si no */
 int guard_check(u32 ip, int port, int proto, const char *host, u32 *seq) {
-    if (seq) *seq = 0; if (!cur || !cur->proc) return 0; proc_t *p = cur->proc; char app[24]; strncpy0(app, p->name, 24);
-    if (!host && is_local(ip)) { mutex_lock(&gm); u32 s = note(app, ip, port, proto, 3, 0); mutex_unlock(&gm); if (seq) *seq = s; return 0; }
+    if (seq) *seq = 0; if (!cur || !cur->proc) return 0; proc_t *p = cur->proc; char app[24]; const char *lx = lx_guard_name(p); strncpy0(app, lx ? lx : p->name, 24);
+    if (ip ? is_local(ip) : !host) { mutex_lock(&gm); u32 s = note(app, ip, port, proto, 3, 0); mutex_unlock(&gm); if (seq) *seq = s; return 0; }
     mutex_lock(&gm); int pol = rule_of(app); int ok = pol == 1 || granted(p->pid, app);
     if (!ok && pol == 2) { note(app, ip, port, proto, 2, host); static char lapp[24]; static u64 lt; int first = strcmp(lapp, app) || ticks - lt > 30 * HZ; if (first) { strncpy0(lapp, app, 24); lt = ticks; } mutex_unlock(&gm); if (first) kprintf("guardia: %s bloqueado (%s)\n", app, host ? host : "ip"); return E_ACCES; }
     if (!ok) {   /* preguntar al usuario por medio del escritorio */

@@ -112,6 +112,7 @@ static u64 *pte_of(u64 cr3, u64 va, int create, u64 fl) {
     for (int sh = 39; sh > 12; sh -= 9) { t = pt_next(t, (va >> sh) & 511, create, fl); if (!t) return 0; }
     return &t[(va >> 12) & 511];
 }
+u64 *vm_pte(u64 cr3, u64 va, int create) { return pte_of(cr3, va, create, PTE_U); }   /* entrada de la pagina (Polen) */
 int vm_map(u64 cr3, u64 va, u64 pa, u64 fl) {
     u64 *e = pte_of(cr3, va, 1, fl);
     if (!e) return -1;

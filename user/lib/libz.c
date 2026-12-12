@@ -37,8 +37,13 @@ int zl_thread(void (*fn)(void *), void *arg); int z_thread(void (*fn)(void *), v
 
 #ifndef Z_LINUX   /* en Linux: los de la libc */
 #ifndef __arm__   /* en ARM estan en user/lib/arm/mates.c */
+#ifdef __x86_64__   /* de 8 en 8 bytes */
+void *memcpy(void *d, const void *s, size_t n) { void *r = d; __asm__ volatile("mov %%rcx,%%rdx; shr $3,%%rcx; rep movsq; mov %%rdx,%%rcx; and $7,%%rcx; rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "rdx", "memory"); return r; }
+void *memset(void *d, int v, size_t n) { void *r = d; u64 w = (u8)v * 0x0101010101010101UL; __asm__ volatile("mov %%rcx,%%rdx; shr $3,%%rcx; rep stosq; mov %%rdx,%%rcx; and $7,%%rcx; rep stosb" : "+D"(d), "+c"(n) : "a"(w) : "rdx", "memory"); return r; }
+#else
 void *memcpy(void *d, const void *s, size_t n) { void *r = d; __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory"); return r; }
 void *memset(void *d, int v, size_t n) { void *r = d; __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(v) : "memory"); return r; }
+#endif
 #endif
 void *memmove(void *d, const void *s, size_t n) { u8 *a = d; const u8 *b = s; if (a <= b || a >= b + n) return memcpy(d, s, n); while (n--) a[n] = b[n]; return d; }
 int memcmp(const void *x, const void *y, size_t n) { const u8 *a = x, *b = y; for (; n; n--, a++, b++) if (*a != *b) return *a - *b; return 0; }

@@ -25,8 +25,8 @@ Los Atom N450 y posteriores tienen modo de 64 bits: arrancan el sistema de 64 bi
   quede 1:1 y usa solo las líneas que se ven. Las ventanas que no caben se muestran reducidas.
 - **Red por cable** Atheros: controladores nuevos que todavía no se han probado en el equipo real. Escriben su estado
   en el registro del sistema; si no conecta, el archivo `DIAGNOST.TXT` de la memoria dice por qué.
-- Todos los programas menos el Navegador JS, la Consola JavaScript y Néctar (programas de Windows), que de momento solo
-  están en el sistema de 64 bits.
+- Todos los programas menos el Navegador JS, la Consola JavaScript, Néctar (programas de Windows) y Polen (Firefox),
+  que de momento solo están en el sistema de 64 bits.
 
 ## Límites
 

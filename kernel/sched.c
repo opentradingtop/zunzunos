@@ -4,6 +4,7 @@ extern void switch_context(u64 *, u64); extern void kthread_tramp(void); extern 
 task_t *cur; static task_t *head, *idle; static u32 next_tid = 1; static int next_pid = 1;
 #define MAXPROC 64
 static proc_t *procs[MAXPROC]; static int quantum; static task_t *zombies_t; static u64 cur_cr3;
+volatile int lx_resched;   /* se acabo el turno de un hilo con nopre: cedera al salir del kernel */
 #define KSTACK 32768
 
 static task_t *task_new(const char *name) {
@@ -22,11 +23,17 @@ static void task_link(task_t *t) {
     t->next = head->next; head->next = t;
     irq_restore(f);
 }
+#ifdef __x86_64__
+extern int lx_ice; int lx_frozen(task_t *t);   /* Polen: programas de Linux parados un momento para copiar sus datos */
+#define ICE(t) (lx_ice && lx_frozen(t))
+#else
+#define ICE(t) 0
+#endif
 void schedule(void) {
     u64 f = irq_save();
     task_t *n = cur->next, *s = n;
     for (;;) {
-        if (n->state == T_READY && n != idle) break;
+        if (n->state == T_READY && n != idle && !ICE(n)) break;
         n = n->next;
         if (n == s) { n = (cur->state == T_READY && cur != idle) ? cur : idle; break; }
     }
@@ -59,7 +66,7 @@ void timer_tick(void) {
     cur->cpu_ticks++;
     task_t *t = head;
     do { if (t->state == T_BLOCKED && t->wake_at && ticks >= t->wake_at) { t->wake_at = 0; t->state = T_READY; } t = t->next; } while (t != head);
-    if (--quantum <= 0) schedule();
+    if (--quantum <= 0) { if (cur->nopre) lx_resched = 1; else schedule(); }
 }
 void task_block(u64 ms) {
     u64 f = irq_save();
@@ -105,7 +112,7 @@ static void reaper(void *a) {
             proc_t *p = t->proc;
             if (p) {
                 u64 fl = irq_save(); int last = --p->nthreads == 0; irq_restore(fl);
-                if (last) { vm_free_space(p->cr3); kfree(p); }
+                if (last) { if (p->cr3 != kernel_cr3) vm_free_space(p->cr3); kfree(p); }
             }
             kfree(t->kstack); kfree(t);
         }
@@ -120,6 +127,9 @@ void sched_init(void) {
 }
 
 /* --- procesos --- */
+#ifdef __x86_64__
+void lx_thread_gone(void); void lx_proc_gone(proc_t *p); int lx_vma_ok(u64 a); void lx_ev(task_t *t);   /* kernel/polen */
+#endif
 static proc_t *proc_find(int pid) { for (int i = 0; i < MAXPROC; i++) if (procs[i] && procs[i]->pid == pid) return procs[i]; return 0; }
 static task_t *user_task(proc_t *p, const char *name, u64 rip, u64 rsp, u64 rdi) {
     task_t *t = task_new(name);
@@ -188,12 +198,18 @@ static int live_threads(proc_t *p) { int n = 0; u64 f = irq_save(); task_t *t = 
 void thread_exit(int code) { if (!cur->proc || live_threads(cur->proc) <= 1) proc_exit(code); task_exit(); }
 void task_exit(void) { irq_off(); cur->state = T_ZOMBIE; for (;;) { schedule(); cpu_idle(); irq_off(); } }
 void proc_exit(int code) {
-    proc_t *p = cur->proc;
+    proc_t *p = cur->proc; cur->nopre++;   /* sin apropiacion: si dos hilos terminan a la vez, uno de los dos ha de ver que es el ultimo */
     p->killed = 1; p->exit_code = code;
+#ifdef __x86_64__
+    if (cur->lx) lx_thread_gone();
+#endif
     u64 f = irq_save(); task_t *t = head; do { if (t->proc == p && t != cur) task_wake(t); t = t->next; } while (t != head); irq_restore(f);
     if (live_threads(p) == 1) {
         wm_proc_gone(p);
         for (int i = 0; i < MAXFD; i++) if (p->fds[i]) { vfs_close(p->fds[i]); p->fds[i] = 0; }
+#ifdef __x86_64__
+        if (p->lx) lx_proc_gone(p);
+#endif
         f = irq_save(); for (int i = 0; i < MAXPROC; i++) if (procs[i] == p) procs[i] = 0; irq_restore(f);
         kprintf("proceso %d (%s) termino: %d\n", p->pid, p->name, code);
     }
@@ -272,6 +288,9 @@ int user_ok(const void *v, u64 n) {
         u64 fl = 0;
         if (vm_lookup(p->cr3, pg, &fl) && (fl & PTE_U)) continue;
         if ((pg >= p->brk_base && pg < p->brk) || (pg >= p->stack_lo && pg < p->stack_hi) || vm_region(p, pg)) continue;
+#ifdef __x86_64__
+        if (p->lx && lx_vma_ok(pg)) continue;
+#endif
         return 0;
     }
     return 1;
@@ -293,6 +312,9 @@ void ev_push(task_t *t, const zevent_t *e) {
     }
     if (n != t->evh) { t->evq[t->evt] = *e; t->evt = n; }
     if (t->ev_wait) task_wake(t);
+#ifdef __x86_64__
+    if (t->lx) lx_ev(t);
+#endif
     irq_restore(f);
 }
 int ev_pop(zevent_t *e, i64 ms) {
@@ -307,3 +329,19 @@ int ev_pop(zevent_t *e, i64 ms) {
         irq_restore(f);
     }
 }
+
+#ifdef __x86_64__
+/* --- lo que necesita Polen (kernel/polen) del planificador --- */
+extern void lx_start(void);
+int lx_newid(void) { u64 f = irq_save(); int r = next_pid++; irq_restore(f); return r; }
+/* hilo nuevo que empieza con los registros r (o en lx_first si r es 0); no corre hasta lx_task_link */
+task_t *lx_task(proc_t *p, const char *name, const regs_t *r) {
+    task_t *t = task_new(name); if (!t) return 0; t->proc = p; regs_t *q = (regs_t *)(t->kstack_top - sizeof *q); if (r) { *q = *r; fpu_save(t->fx); } else memset(q, 0, sizeof *q);
+    u64 *s = (u64 *)q; *--s = r ? (u64)isr_return : (u64)lx_start; for (int i = 0; i < 6; i++) *--s = 0; t->rsp = (u64)s; u64 f = irq_save(); p->nthreads++; irq_restore(f); return t;
+}
+int lx_proc_link(proc_t *p, task_t *t) { u64 f = irq_save(); int r = -1; for (int i = 0; i < MAXPROC; i++) if (!procs[i]) { procs[i] = p; r = 0; break; } irq_restore(f); if (r) { kfree(t->kstack); kfree(t); } return r; }
+void lx_task_link(task_t *t) { task_link(t); }
+void lx_set_cr3(proc_t *p, u64 cr3) { u64 f = irq_save(); p->cr3 = cr3; if (cur->proc == p) { write_cr3(cr3); cur_cr3 = cr3; } irq_restore(f); }
+void lx_fsbase(u64 b) { u64 f = irq_save(); cur->segs = 1; cur->fss = 0; cur->fsb = b; __asm__ volatile("mov %0, %%fs" : : "r"((u16)0)); wrmsr(0xC0000100, b); irq_restore(f); }
+void lx_tasks(proc_t *p, void (*fn)(task_t *, void *), void *a) { u64 f = irq_save(); task_t *t = head; do { if (t->proc == p && t->state != T_ZOMBIE) fn(t, a); t = t->next; } while (t != head); irq_restore(f); }
+#endif

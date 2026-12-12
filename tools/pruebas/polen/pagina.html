@@ -1,0 +1,22 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Prueba de Polen</title>
+<style>body{font:20px sans-serif;margin:0}input,a,button{display:block;position:absolute;left:20px;width:400px;height:40px;font-size:20px}#t{top:20px}#d{top:80px}#s{top:140px}pre{position:absolute;top:200px;left:20px}</style>
+<input id="t"><a id="d" href="/descarga" download="BAJADO.TXT">Descargar</a><button id="s">Sonido</button><pre id="o"></pre>
+<script>
+// Cada comprobacion se manda al servidor de la prueba (tools/polen_test.py): /r/OK o MAL/nombre
+const o = document.getElementById('o'), R = (n, b, x) => { const l = (b ? 'OK ' : 'MAL ') + n + (b ? '' : ' ' + x); o.textContent += l + '\n'; return fetch('/r/' + encodeURIComponent(l)); };
+const T = async (n, f) => { try { const v = await f(); await R(n, v === true, JSON.stringify(v)); } catch (e) { await R(n, false, String(e)); } };
+addEventListener('load', async () => {
+  await T('wasm', () => new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,5,1,1,97,0,0,10,9,1,7,0,32,0,32,1,106,11]))).exports.a(2, 3) === 5 || 0);
+  await T('worker', () => new Promise(r => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(6*7)']))); w.onmessage = e => r(e.data === 42 || e.data); }));
+  await T('idioma', () => navigator.language.startsWith('es') && (1234567.89).toLocaleString('es-ES') === '1.234.567,89' || navigator.language + (1234567.89).toLocaleString('es-ES'));
+  await T('hora universal', async () => { const s = +(await (await fetch('/hora')).text()), d = Math.abs(Date.now() / 1000 - s); return d < 60 || d; });
+  await T('zona horaria', () => Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Madrid' || Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await T('lienzo', () => { const c = document.createElement('canvas'); c.width = c.height = 8; const g = c.getContext('2d'); g.fillStyle = '#123456'; g.fillRect(0, 0, 8, 8); return [...g.getImageData(3, 3, 1, 1).data].join() === '18,52,86,255' || 0; });
+  await T('localStorage', () => { const v = localStorage.getItem('polen'); localStorage.setItem('polen', String(+(v || 0) + 1)); fetch('/r/' + encodeURIComponent('VISITA ' + (+(v || 0) + 1))); return true; });
+  await T('indexedDB', () => new Promise((r, j) => { const q = indexedDB.open('p', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onerror = () => j(q.error); q.onsuccess = () => { const t = q.result.transaction('a', 'readwrite'); t.objectStore('a').put('x', 1); t.oncomplete = () => r(true); }; }));
+  fetch('/r/LISTO');
+});
+t.oninput = () => { if (t.value.endsWith('.')) fetch('/r/' + encodeURIComponent('TEXTO ' + t.value)); };
+s.onclick = () => { const a = new Audio('/tono.wav'); a.onended = () => fetch('/r/SONIDO'); a.onerror = () => R('sonido', false, a.error && a.error.message); a.play().catch(e => R('sonido', false, String(e))); };
+addEventListener('wheel', e => { if (e.deltaY) fetch('/r/' + encodeURIComponent('RUEDA')); }, { once: true });
+</script></html>

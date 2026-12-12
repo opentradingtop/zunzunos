@@ -58,7 +58,7 @@ void ps2_poll(void) {
                 mi = 0;
                 int dx = mpkt[1] - ((mpkt[0] & 0x10) ? 256 : 0), dy = mpkt[2] - ((mpkt[0] & 0x20) ? 256 : 0);
                 int w = has_wheel ? (i8)mpkt[3] : 0;
-                input_mouse(dx, -dy, mpkt[0] & 7, w);
+                input_mouse(dx, -dy, mpkt[0] & 7, -w);   /* PS/2 cuenta la rueda al reves que USB: aqui siempre + es hacia arriba */
             }
         } else {
             if (d == 0xE0) { e0 = 1; continue; }

@@ -9,7 +9,8 @@ volatile u64 ticks; u64 tsc_khz; char cpu_brand[49]; static volatile u8 *lapic;
 static u8 fx_default[512] __attribute__((aligned(16)));
 #define LAPIC(r) (*(volatile u32 *)(lapic + (r)))
 
-void tss_set_rsp0(u64 v) { tss.rsp[0] = v; }
+u64 lx_krsp, lx_ursp, cpu_nx;   /* entrada de "syscall" (Polen) y bit de no ejecutar, si el procesador lo tiene */
+void tss_set_rsp0(u64 v) { tss.rsp[0] = v; lx_krsp = v; }
 void fpu_save(void *p) { __asm__ volatile("fxsave64 (%0)" : : "r"(p) : "memory"); }
 void fpu_load(void *p) { __asm__ volatile("fxrstor64 (%0)" : : "r"(p)); }
 void fpu_init_state(void *p) { memcpy(p, fx_default, 512); }
@@ -35,14 +36,17 @@ void cpu_init(void) {
     __asm__ volatile("lidt %0" : : "m"(idtr));
     /* FPU/SSE */
     u64 c;
-    __asm__ volatile("mov %%cr0,%0" : "=r"(c)); c &= ~4UL; c |= 2 | 32; __asm__ volatile("mov %0,%%cr0" : : "r"(c));
-    __asm__ volatile("mov %%cr4,%0" : "=r"(c)); c |= (3 << 9); __asm__ volatile("mov %0,%%cr4" : : "r"(c));
+    __asm__ volatile("mov %%cr0,%0" : "=r"(c)); c &= ~4UL; c |= 2 | 32 | 1 << 16; __asm__ volatile("mov %0,%%cr0" : : "r"(c));
+    __asm__ volatile("mov %%cr4,%0" : "=r"(c)); c |= (3 << 9); c &= ~(1UL << 18); /* sin XSAVE: al cambiar de tarea solo se guarda el estado de SSE, y algun UEFI lo deja puesto */ __asm__ volatile("mov %0,%%cr4" : : "r"(c));
     __asm__ volatile("fninit"); fpu_save(fx_default);
     /* PAT: entrada 1 = write-combining */
     u64 pat = rdmsr(0x277); pat = (pat & ~0xFF00UL) | (1UL << 8); wrmsr(0x277, pat);
     u32 r[12];
     for (u32 i = 0; i < 3; i++)
         __asm__ volatile("cpuid" : "=a"(r[i*4]), "=b"(r[i*4+1]), "=c"(r[i*4+2]), "=d"(r[i*4+3]) : "a"(0x80000002 + i), "c"(0));
+    /* instruccion syscall: la usan los programas de Linux (kernel/polen) */
+    { u32 a = 0x80000001, b2, c2, d; __asm__ volatile("cpuid" : "+a"(a), "=b"(b2), "=c"(c2), "=d"(d)); cpu_nx = d >> 20 & 1 ? 1UL << 63 : 0; extern void lx_entry(void);
+      wrmsr(0xC0000080, rdmsr(0xC0000080) | 1 | (cpu_nx ? 1 << 11 : 0)); wrmsr(0xC0000081, 0x18UL << 48 | 0x08UL << 32); wrmsr(0xC0000082, (u64)lx_entry); wrmsr(0xC0000084, 0x47700); }
     memcpy(cpu_brand, r, 48); cpu_brand[48] = 0;
     char *p = cpu_brand; while (*p == ' ') p++;
     memmove(cpu_brand, p, strlen(p) + 1);
@@ -80,29 +84,39 @@ void timer_init(void) {
 
 static const char *exc_names[] = {"division","debug","NMI","breakpoint","overflow","bound","opcode invalido","sin FPU","doble fallo","?","TSS","segmento","pila","proteccion general","fallo de pagina","?","FPU","alineacion","machine check","SIMD"};
 
+int lx_page(regs_t *r, u64 a); int lx_trap(regs_t *r, u64 a); void lx_return(regs_t *r); int lx_foreign(void); void lx_sample(regs_t *r); extern int lx_sampling; extern char ucopy[], ucopy_end[], ucopy_err[];
 void isr_dispatch(regs_t *r) {
     u64 v = r->vec;
     if (v == 0x20) {
-        ticks++; if (lapic) LAPIC(0xB0) = 0;
+        ticks++; if (lapic) LAPIC(0xB0) = 0; if (lx_sampling) lx_sample(r);
         timer_tick();
     } else if (v == 0x40) {
+        if (cur->lx && lx_foreign()) { r->vec = 13; lx_trap(r, 0); return; }   /* un programa de Linux no puede usar las llamadas propias */
         __asm__("sti");
         r->rax = syscall_dispatch(r);
         __asm__("cli");
     } else if (v == 14) {
         u64 a = read_cr2();
         if (!(r->err & 1) && vm_fault(a)) return;
+        if (cur && cur->proc && cur->proc->lx && a < USER_TOP) {
+            if (lx_page(r, a)) goto out;
+            if (!(r->cs & 3) && r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) { r->rip = (u64)ucopy_err; return; }
+            if (r->cs & 3 && lx_trap(r, a)) goto out;
+        }
         if (r->cs & 3) {
             kprintf("[%s] fallo de pagina en %p rip=%p err=%lx: proceso terminado\n", cur->name, (void *)a, (void *)r->rip, r->err);
             __asm__("sti"); proc_exit(-11);
         }
         panic("fallo de pagina kernel addr=%p rip=%p err=%lx tarea=%s", (void *)a, (void *)r->rip, r->err, cur ? cur->name : "?");
     } else if (v < 32) {
+        if (r->cs & 3 && cur->lx && lx_trap(r, 0)) goto out;
         if (r->cs & 3) {
             kprintf("[%s] excepcion %s rip=%p: proceso terminado\n", cur->name, v < 20 ? exc_names[v] : "?", (void *)r->rip);
             __asm__("sti"); proc_exit(-(int)v);
         }
         panic("excepcion %s (%lu) rip=%p err=%lx rsp=%p tarea=%s", v < 20 ? exc_names[v] : "?", v, (void *)r->rip, r->err, (void *)r->rsp, cur ? cur->name : "?");
     } else if (v != 0xFF) { if (lapic) LAPIC(0xB0) = 0; }
+out:
     if ((r->cs & 3) && cur->proc && cur->proc->killed) { __asm__("sti"); proc_exit(-9); }
+    if ((r->cs & 3) && cur->lx) lx_return(r);
 }

@@ -33,6 +33,8 @@ ok "grabar pantalla y videos"; mkstick; python3 -I tools/video_test.py "$S/r-vid
 ok "formulas de la hoja"; tools/pruebas/hoja/correr.sh "$S/r-hoja" 2>&1 | filt
 ok "alquimia (en el anfitrion)"; tools/alquimia_test.sh "$S/r-alq" 2>&1 | filt
 ok "nectar: programas de Windows de 32 y 64 bits (consola, msvcrt, ucrt, reubicacion, ventanas, menus y dialogos)"; python3 -I tools/nectar_test.py "$S/r-nectar" 2>&1 | filt
+ok "tcp con redes como las de verdad (paquetes pequenos, desorden, perdidas) y hora de verano"; python3 -I tools/tcp_test.py "$S/r-tcp" 2>&1 | filt; tools/pruebas/hora/prueba.sh 2>&1 | filt
+ok "polen: programas de Linux y Firefox (si estan hechos los paquetes de build/polen)"; python3 -I tools/polen_test.py "$S/r-polen" 2>&1 | filt
 ok "teclado, copiar y pegar, cookies y navegador"; mkstick; rm -rf "$S/r-web"; python3 -I tools/fake_web.py "$S/r-web" > "$S/r-web.log" 2>&1 & FW=$!; sleep 1
 python3 -I tools/tareas_test.py "$S/r-tar" "$S/r-web" "-nic user,model=e1000 $STICK" 2>&1 | filt; kill $FW 2>/dev/null; wait $FW 2>/dev/null
 ok "navegador: historial y gestor de cookies"; mkstick; rm -rf "$S/r-wb"; python3 -I tools/fake_web.py "$S/r-wb" > "$S/r-wb.log" 2>&1 & FW=$!; sleep 1

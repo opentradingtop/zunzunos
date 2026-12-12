@@ -3,7 +3,7 @@
 #define RINGSZ (1 << 19)
 #define PERIOD 4096
 #define NP 32
-static u8 *ring; static volatile u32 rh, rl; static u8 *dma; static int vol = 85; static char nm[48]; static mutex_t sl;
+static u8 *ring; static volatile u32 rh, rl; static volatile u64 rt; void (*snd_hook)(void);   /* rt: bytes ya sacados del anillo; snd_hook: aviso de que hay sitio */ static u8 *dma; static int vol = 85; static char nm[48]; static mutex_t sl;
 static int ac_rcur(void); static void ac_rkick(void);
 #define ac_rcur_ptr ac_rcur
 #define ac_rkick_ptr ac_rkick
@@ -19,12 +19,12 @@ static void fill(int p) {
     if (mon_on && n) { f = irq_save(); for (u32 i = 0; i < n && ml < MRING; i++) { mring[(mh + ml) % MRING] = d[i]; ml++; } irq_restore(f); }
     if (n < PERIOD) memset(d + n, 0, PERIOD - n);
     i16 *s = (i16 *)d; for (u32 i = 0; i < n / 2; i++) s[i] = s[i] * vol / 100;
-    dma_sync(d, PERIOD); f = irq_save(); rh = (rh + n) % RINGSZ; rl -= n; irq_restore(f);
+    dma_sync(d, PERIOD); f = irq_save(); rh = (rh + n) % RINGSZ; rl -= n; rt += n; irq_restore(f);
 }
 static void snd_thread(void *a) {
     for (;;) {
         int c = cur_period(); int target = (c + NP - 2) % NP;
-        while (last_fill != target) { last_fill = (last_fill + 1) % NP; fill(last_fill); }
+        int hy = 0; while (last_fill != target) { last_fill = (last_fill + 1) % NP; fill(last_fill); hy = 1; } if (hy && snd_hook) snd_hook();
         if (kick) kick(c);
         if (rec_on && rcur == ac_rcur_ptr) ac_rkick_ptr();
         if (rec_on) { int rc = rcur(); while (rlast != rc) { u8 *d = rdma + rlast * PERIOD; dma_sync(d, PERIOD); u64 f = irq_save(); for (u32 i = 0; i < PERIOD; i++) { if (rrl < RRING) { rring[(rrh + rrl) % RRING] = d[i]; rrl++; } } irq_restore(f); rlast = (rlast + 1) % NP; } }
@@ -34,13 +34,26 @@ static void snd_thread(void *a) {
 i64 snd_write(const void *b, u64 n) {
     if (!ring) return E_NOSYS; const u8 *p = b; u64 d = 0; mutex_lock(&sl);
     while (d < n) {
-        u32 fr = RINGSZ - rl, c = MIN(fr, n - d);
-        if (!c) { msleep(5); if (cur->proc && cur->proc->killed) break; continue; }
+        u64 f = irq_save(); u32 fr = RINGSZ - rl, c = MIN(MIN(fr, 4096u), n - d);   /* a trozos y sin interrupciones: snd_mix escribe en el mismo anillo */
         u32 t = (rh + rl) % RINGSZ; for (u32 i = 0; i < c; i++) ring[(t + i) % RINGSZ] = p[d + i];
-        u64 f = irq_save(); rl += c; irq_restore(f); d += c;
+        rl += c; irq_restore(f); d += c; if (!c) { msleep(5); if (cur->proc && cur->proc->killed) break; }
     }
     mutex_unlock(&sl); return d;
 }
+/* Mezcla: cada flujo lleva su posicion absoluta (*pos) y suma sus muestras a lo que ya hay en el anillo, asi varios suenan a la vez.
+   No espera: devuelve lo que ha cabido sin que el flujo tenga mas de lim bytes pendientes */
+u32 snd_pending(u64 pos) { u64 t = rt; return pos > t ? pos - t : 0; }
+i64 snd_mix(u64 *pos, const void *b, u64 n, u32 lim) {
+    if (!ring) return E_NOSYS; const i16 *p = b; u64 d = 0; n &= ~3UL; lim = MIN(lim, (u32)RINGSZ);
+    while (d < n) {
+        u64 f = irq_save(); if (*pos < rt) *pos = rt; u32 o = *pos - rt, c = o < lim ? MIN(MIN(lim - o, 4096u), n - d) & ~3u : 0;
+        for (u32 i = 0; i < c; i += 2, o += 2) { i16 *q = (i16 *)(ring + (rh + o) % RINGSZ); int v = p[(d + i) / 2]; if (o < rl) { v += *q; v = v > 32767 ? 32767 : v < -32768 ? -32768 : v; } else rl = o + 2; *q = v; }
+        *pos += c; irq_restore(f); if (!c) break; d += c;
+    }
+    return d;
+}
+u32 snd_ahead(void) { return (NP - 2) * PERIOD; }   /* lo que la tarjeta tiene ya copiado y aun no ha sonado */
+int snd_ok(void) { return ring != 0; }
 int snd_info(char *o, int n) { strncpy0(o, nm[0] ? nm : "sin tarjeta de sonido", n); return ring != 0; }
 int snd_volume(int v) { if (v >= 0) vol = MIN(v, 100); return vol; }
 int snd_space(void) { return ring ? RINGSZ - rl : 0; }

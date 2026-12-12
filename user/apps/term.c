@@ -103,8 +103,8 @@ static void run(char *ln) {
     else if (!strcmp(c, "fallo")) { z_log("[prueba] provocando fallo"); *(volatile int *)8 = 1; }
     else if (!strcmp(c, "tarea")) { for (int i = 0; i < 4; i++) { z_spawn("/rd/bin/sysmon", ""); } say(_("abiertos\n")); }
     else if (!strcmp(c, "salir") || !strcmp(c, "exit")) z_exit(0);
-    else if (!strcmp(c, "apagar")) z_poweroff();
-    else if (!strcmp(c, "reiniciar")) z_reboot();
+    else if (!strcmp(c, "apagar")) { z_firefox_fin(); z_poweroff(); }
+    else if (!strcmp(c, "reiniciar")) { z_firefox_fin(); z_reboot(); }
     else { snprintf(p, 256, "/rd/bin/%s", c); zdirent d; if (!z_stat(p, &d)) { e = z_spawn(p, n > 2 ? rest : a1 ? a1 : ""); if (e < 0) err(c, e); } else { col = 2; say(_("%s: orden desconocida (prueba con ayuda)\n"), c); col = 0; } }
 }
 static int ps_len;
@@ -119,7 +119,7 @@ int main(const char *a) {
         if (e.type == EV_DOWN && (e.btn & 2)) { static const char *it[] = {"Pegar", "Copiar la línea", "Imprimir", "Copiar"}; int sx, sy; zw_screen(W, e.x, e.y, &sx, &sy); int r = ui_menu(sx, sy, it, tsel_has() ? 4 : 3); if (r == 1) { z_clip_set(line, strlen(line)); continue; } if (r == 2) { print_(); draw(); continue; } if (r == 3) { tsel_copy(); continue; } if (r != 0) continue; e.type = EV_KEY; e.ch = 22; e.key = 0x19; e.mods = M_CTRL; }
         if (e.type == EV_CLOSE) z_exit(0);
         if (e.type == EV_RESIZE) { zw_resized(W, e.x, e.y); cols = MIN((W->w - 8) / CW_, COLS); vis = (W->h - 6) / CH_; { char m[50]; snprintf(m, 50, "[prueba] term %dx%d", W->w, W->h); z_log(m); } draw(); }
-        if (e.type == EV_WHEEL) { view = MAX(0, MIN(view - (int)e.key * 3, MAX(0, cy - top - vis + 1))); draw(); }
+        if (e.type == EV_WHEEL) { view = MAX(0, MIN(view + (int)e.key * 3, MAX(0, cy - top - vis + 1))); draw(); }
         if (e.type == EV_DOWN && !(e.btn & 2)) { cell_at(e.x, e.y, &tsa_y, &tsa_x); tsb_y = tsa_y; tsb_x = tsa_x; tdrag = 1; draw(); continue; }
         if (e.type == EV_MOVE && tdrag) { cell_at(e.x, e.y, &tsb_y, &tsb_x); draw(); continue; }
         if (e.type == EV_UP && tdrag) { tdrag = 0; if (!tsel_has()) tsa_y = -1; draw(); continue; }

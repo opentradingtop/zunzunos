@@ -4,7 +4,7 @@
   vm.py --mode bios|uefi --img X --out DIR [--qemu "args"] paso paso ...
 
 Pasos: wait:TEXTO  sleep:SEG  shot:NOMBRE  key:ctrl-a  hold:a,1.5  type:texto
-       move:X,Y  click:X,Y  rclick:X,Y  dclick:X,Y  drag:X,Y,X2,Y2  hmp:COMANDO
+       move:X,Y  click:X,Y  rclick:X,Y  dclick:X,Y  drag:X,Y,X2,Y2[,SEG: despacio]  wheel:N (+ arriba, - abajo)  hmp:COMANDO
        waitcount:TEXTO|N (hasta que TEXTO salga N veces)  waitfile:ARCHIVO|TEXTO[|N] (en el registro de otro equipo)
        typefrom:ARCHIVO|REGEX (escribe el grupo 1 de la ultima coincidencia, esperando a que aparezca)
 
@@ -114,7 +114,7 @@ ok = True
 try:
     for st in a.steps:
         k, _, v = st.partition(':')
-        if k in ('key', 'hold', 'type', 'move', 'click', 'rclick', 'dclick', 'tclick', 'drag'): ensure_login()
+        if k in ('key', 'hold', 'type', 'move', 'click', 'rclick', 'dclick', 'tclick', 'drag', 'wheel'): ensure_login()
         if k == 'wait':
             t0 = time.time()
             while v not in serial():
@@ -152,8 +152,12 @@ try:
             click('right' if k == 'rclick' else 'left')
             if k in ('dclick', 'tclick'): click()
             if k == 'tclick': click()
+        elif k == 'wheel':
+            for _ in range(abs(int(v))): btn('wheel-up' if int(v) > 0 else 'wheel-down', True); btn('wheel-up' if int(v) > 0 else 'wheel-down', False)
         elif k == 'drag':
-            x, y, x2, y2 = map(int, v.split(',')); goto(x, y); btn('left', True); time.sleep(0.2); goto(x2, y2); time.sleep(0.2); btn('left', False)
+            x, y, x2, y2 = map(int, v.split(',')[:4]); lento = float((v.split(',') + ['0'])[4]); goto(x, y); btn('left', True); time.sleep(0.2)
+            for i in range(1, 10 if lento else 0): goto(x + (x2 - x) * i // 10, y + (y2 - y) * i // 10); time.sleep(lento / 10)
+            goto(x2, y2); time.sleep(0.2 + lento / 5); btn('left', False)
         elif k.startswith('clicklog'):   # clicklog:ORIGEN|POS - pulsa en el punto POS (x,y) de la ultima linea del registro que encaja, sumandole ORIGEN (x,y); clicklog2/3: doble o triple clic
             import re
             ro, _, rp = v.partition('|'); mo = re.findall(ro, serial()); mp = re.findall(rp, serial()) if rp else [('0', '0')]   # sin '|': la posicion ya es absoluta

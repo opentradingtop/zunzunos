@@ -1,0 +1,14 @@
+nombre=Firefox
+orden=/usr/lib/firefox-esr/firefox-esr --no-remote --profile /home/zunzun/.mozilla/zunzun
+datos=.mozilla/zunzun .config/gtk-3.0
+env=MOZ_ENABLE_WAYLAND=1
+env=MOZ_APP_LAUNCHER=/usr/bin/firefox-esr
+env=LIBGL_ALWAYS_SOFTWARE=1
+env=MOZ_CRASHREPORTER_DISABLE=1
+env=NO_AT_BRIDGE=1
+env=GTK_USE_PORTAL=0
+env=GTK_CSD=0
+env=GSETTINGS_BACKEND=memory
+env=GIO_USE_VFS=local
+env=GDK_SYNCHRONIZE=0
+env=DBUS_SESSION_BUS_ADDRESS=disabled:

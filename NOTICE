@@ -32,3 +32,18 @@ That data is distributed under the Mozilla Public License 2.0, not 0BSD.
 Las fórmulas de X25519 de user/lib/zcrypto.c siguen TweetNaCl (dominio público).
 The X25519 formulas in user/lib/zcrypto.c follow TweetNaCl (public domain).
 
+
+-------------------------------------------------------------------------
+Firefox
+
+ZunzúnOS no incluye Firefox. tools/polen/firefox.sh hace, en el equipo de quien
+lo ejecuta, un paquete (FIREFOX.ZPK) con Firefox ESR y las bibliotecas de Alpine
+Linux que necesita. Cada componente conserva su licencia (MPL 2.0, LGPL, GPL,
+MIT...); la lista queda en FIREFOX-LICENCIAS.TXT. Firefox y su logotipo son
+marcas de la Mozilla Foundation, que no participa en ZunzúnOS ni lo avala.
+
+ZunzúnOS does not include Firefox. tools/polen/firefox.sh builds, on the machine
+of whoever runs it, a package (FIREFOX.ZPK) with Firefox ESR and the Alpine
+Linux libraries it needs. Every component keeps its own license; the list is
+written to FIREFOX-LICENCIAS.TXT. Firefox and its logo are trademarks of the
+Mozilla Foundation, which neither takes part in nor endorses ZunzúnOS.

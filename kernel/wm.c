@@ -10,14 +10,19 @@
 #define WF_PANEL 8
 #define WF_POPUP 16
 #define WF_LOCK 32 /* pantalla de bloqueo: encima de todo y recibe toda la entrada (solo el escritorio) */
+#define WF_NOFOCUS 64 /* ventana emergente que no quita el foco a la de su programa (menus y ayudas de Polen) */
 #define ST_MIN 1
 #define ST_MAX 2
+#define ST_FULL 4 /* pantalla completa: sin marco y, con el foco, encima de la barra de tareas */
+#define DECOR(w) (((w)->flags & WF_DECOR) && !((w)->state & ST_FULL))
 typedef struct win {
     int used, id, x, y, w, h, cw, ch; u32 flags, state; char title[64];
     u32 *px; u64 px_phys, px_pages; task_t *owner; proc_t *proc;
     int sx, sy, sw, sh; u64 close_t; /* cuando se pidio cerrar (para cerrar a la fuerza si no responde) */
     int nocur;   /* el programa pinta su propio puntero encima (el visor del escritorio remoto) */
     int rawkb;   /* con el foco, recibe todas las teclas tal cual, tambien Mayus, Ctrl, Alt, Windows y los atajos (el visor) */
+    int modkb;   /* con el foco, recibe tambien las teclas Mayus, Ctrl, Alt y AltGr, y Ctrl+W; los demas atajos siguen siendo del sistema */
+    int fx, fy, fw, fh;   /* sitio y tamano antes de la pantalla completa */
 } win_t;
 static win_t wins[MAXW]; static win_t *z[MAXW]; static int nz; static win_t *focus, *grab, *hover, *dragw;
 static int drag_mode, drag_ox, drag_oy, rw, rh, rx, ry, redge, cur_kind; /* 1 mover, 2 redimensionar */
@@ -32,11 +37,11 @@ static ztheme_t T = {0x0F766E, 0x3B4252, 0x111827, 0xFFFFFF, 0xC8CDD6, 0xC0392B,
 #define C_TXT2 T.ttxt2
 
 int wm_ready(void) { return ready; }
-static int lay(win_t *w) { return w->flags & WF_LOCK ? 4 : w->flags & WF_DESKTOP ? 0 : w->flags & WF_POPUP ? 3 : w->flags & WF_PANEL ? 2 : 1; }
-static int ox(win_t *w) { return w->x - (w->flags & WF_DECOR ? 1 : 0); }
-static int oy(win_t *w) { return w->y - (w->flags & WF_DECOR ? TITLE : 0); }
-static int ow(win_t *w) { return w->w + (w->flags & WF_DECOR ? 2 : 0); }
-static int oh(win_t *w) { return w->h + (w->flags & WF_DECOR ? TITLE + 1 : 0); }
+static int lay(win_t *w) { return w->flags & WF_LOCK ? 4 : w->flags & WF_DESKTOP ? 0 : w->flags & WF_POPUP ? 3 : w->flags & WF_PANEL ? 2 : (w->state & ST_FULL) && w == focus ? 2 : 1; }
+static int ox(win_t *w) { return w->x - (DECOR(w) ? 1 : 0); }
+static int oy(win_t *w) { return w->y - (DECOR(w) ? TITLE : 0); }
+static int ow(win_t *w) { return w->w + (DECOR(w) ? 2 : 0); }
+static int oh(win_t *w) { return w->h + (DECOR(w) ? TITLE + 1 : 0); }
 static void dirty(int x, int y, int w, int h) {
     int a = MAX(x, 0), b = MAX(y, 0), c = MIN(x + w, (int)scr_w), d = MIN(y + h, (int)scr_h);
     if (a >= c || b >= d) return;
@@ -87,7 +92,7 @@ static void draw_btn(int x, int y, int kind, int active) {
     else for (int i = 0; i < 9; i++) { rect(x + (5 + i) * S, y + (4 + i) * S, 2 * S, S, C_TXT); rect(x + (13 - i) * S, y + (4 + i) * S, 2 * S, S, C_TXT); }
 }
 static void draw_win(win_t *w) {
-    if (w->flags & WF_DECOR) {
+    if (DECOR(w)) {
         int X = ox(w), Y = oy(w), W = ow(w), H = oh(w), act = w == focus; u32 c = act ? C_ACT : C_INACT;
         rect(X, Y, W, 1, C_BORDER); rect(X, Y + H - 1, W, 1, C_BORDER); rect(X, Y, 1, H, C_BORDER); rect(X + W - 1, Y, 1, H, C_BORDER);
         rect(X + 1, Y + 1, W - 2, TITLE - 1, c);
@@ -228,9 +233,11 @@ static void send(win_t *w, u32 type, int x, int y, u32 key, u32 ch, u32 btn) {
 static void notify_list(void) { for (int i = 0; i < nz; i++) if (z[i]->flags & WF_PANEL) send(z[i], EV_WINLIST, 0, 0, 0, 0, 0); }
 static void z_remove(win_t *w) { for (int i = 0; i < nz; i++) if (z[i] == w) { memmove(&z[i], &z[i + 1], (nz - i - 1) * sizeof z[0]); nz--; return; } }
 static void z_insert(win_t *w) { int i = nz; while (i > 0 && lay(z[i - 1]) > lay(w)) i--; memmove(&z[i + 1], &z[i], (nz - i) * sizeof z[0]); z[i] = w; nz++; }
+static void raise_win(win_t *w);
 static void set_focus(win_t *w) {
     if (w == focus) return;
     win_t *o = focus; focus = w;
+    if (o && (o->state & ST_FULL)) { z_remove(o); z_insert(o); if (w) { z_remove(w); z_insert(w); } dirty(0, 0, scr_w, scr_h); } else if (w && (w->state & ST_FULL)) raise_win(w);   /* cambia de capa al perder o ganar el foco */
     if (o) { send(o, EV_BLUR, 0, 0, 0, 0, 0); dirty_win(o); }
     if (w) { send(w, EV_FOCUS, 0, 0, 0, 0, 0); dirty_win(w); }
     notify_list();
@@ -244,7 +251,7 @@ static void focus_top(void) {
 }
 static void set_size(win_t *w, int nw, int nh) { if (w->flags & WF_RESIZE) send(w, EV_RESIZE, nw, nh, 0, 0, 0); else { dirty_win(w); w->w = nw; w->h = nh; dirty_win(w); } }
 static void do_max(win_t *w) {
-    if (!(w->flags & WF_DECOR)) return;
+    if (!DECOR(w)) return;
     dirty_win(w);
     if (w->state & ST_MAX) { w->state &= ~ST_MAX; w->x = w->sx; w->y = w->sy; set_size(w, w->sw, w->sh); }
     else {
@@ -255,9 +262,14 @@ static void do_max(win_t *w) {
     }
     dirty_win(w);
 }
+static void do_full(win_t *w, int on) {
+    if (!!(w->state & ST_FULL) == !!on || !(w->flags & WF_RESIZE)) return;
+    if (on) { w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h; w->state |= ST_FULL; w->x = w->y = 0; set_size(w, scr_w, scr_h); } else { w->state &= ~ST_FULL; w->x = w->fx; w->y = w->fy; set_size(w, w->fw, w->fh); }
+    raise_win(w); dirty(0, 0, scr_w, scr_h);
+}
 /* zona de redimensionado: 1 izquierda, 2 derecha, 4 arriba, 8 abajo */
 static int zone(win_t *w, int x, int y) {
-    if (!(w->flags & WF_DECOR) || (w->state & (ST_MAX | ST_MIN))) return 0;
+    if (!DECOR(w) || (w->state & (ST_MAX | ST_MIN))) return 0;
     int X = ox(w), Y = oy(w), R = X + ow(w), B = Y + oh(w), o = 5, in = 3, c = 14, e = 0;
     if (x < X - o || x >= R + o || y < Y - o || y >= B + o) return 0;
     if (x < X + in) e |= 1; else if (x >= R - in) e |= 2; if (y < Y + in) e |= 4; else if (y >= B - in) e |= 8;
@@ -300,12 +312,13 @@ static void on_mouse(int nx, int ny, int b, int wheel) {
         win_t *w = hit(mx, my);
         if (!w) { set_focus(0); }
         else {
-            if (lay(w) == 1 || lay(w) == 3 || lay(w) == 4) { raise_win(w); set_focus(w); }
+            if (w->flags & WF_NOFOCUS) { }
+            else if (lay(w) == 1 || lay(w) == 3 || lay(w) == 4) { raise_win(w); set_focus(w); }
             else if (lay(w) == 0) set_focus(w);
             int X = ox(w), Y = oy(w), W = ow(w), e = zone(w, mx, my), in_client = mx >= w->x && my >= w->y && mx < w->x + w->w && my < w->y + w->h;
             if (e && (pressed & 1)) { drag_mode = 2; dragw = w; redge = e; rx = w->x; ry = w->y; rw = w->w; rh = w->h; rb_dirty(); }
             else if (in_client) { grab = w; send(w, EV_DOWN, mx - w->x, my - w->y, 0, 0, pressed); }
-            else if ((w->flags & WF_DECOR) && my < Y + TITLE && (pressed & 1)) {
+            else if (DECOR(w) && my < Y + TITLE && (pressed & 1)) {
                 int bx = X + W - 23 * BS, st = 22 * BS;
                 if (mx >= bx) { /* segunda X despues de 3 s sin cerrarse: el programa no responde, se termina */
                     if (w->close_t && ticks - w->close_t > 3 * HZ && w->proc && w->proc->pid != 1) { kprintf("wm: %s no responde; se cierra a la fuerza\n", w->proc->name); proc_kill(w->proc->pid); }
@@ -356,14 +369,14 @@ static void on_key2(int u, int down) {
     int bit = u == 0xE0 || u == 0xE4 ? M_CTRL : u == 0xE1 || u == 0xE5 ? M_SHIFT : u == 0xE2 ? M_ALT : u == 0xE6 ? M_ALTGR : u == 0xE3 || u == 0xE7 ? M_GUI : 0;
     /* tecla Windows sola: menu Inicio (lo hace el escritorio) */
     static int gui_only; if (bit == M_GUI) { if (down) gui_only = 1; else if (gui_only && !lockw()) { gui_only = 0; desk_key(0x100); } } else if (down) gui_only = 0;
-    if (bit) { if (down) mods |= bit; else mods &= ~bit; return; }
+    if (bit) { if (down) mods |= bit; else mods &= ~bit; if (focus && focus->modkb && !lockw()) send(focus, down ? EV_KEY : EV_KEYUP, 0, 0, u, 0, 0); return; }
     if (down && !lockw()) {
         if ((mods & M_GUI) && u == 0x08) { desk_key(0x101); return; }                       /* Win+E: Archivos */
         if ((mods & M_GUI) && u == 0x0F) { desk_key(0x102); return; }                       /* Win+L: bloquear */
         if ((mods & M_CTRL) && (mods & M_SHIFT) && u == 0x29) { desk_key(0x103); return; }  /* Ctrl+Mayus+Esc: Monitor */
         if ((mods & M_GUI) && u == 0x07) { int any = 0; for (int i = 0; i < nz; i++) if (lay(z[i]) == 1 && !(z[i]->state & ST_MIN)) any = 1;   /* Win+D: escritorio */
             for (int i = 0; i < nz; i++) if (lay(z[i]) == 1) { if (any) z[i]->state |= ST_MIN; else z[i]->state &= ~ST_MIN; dirty_win(z[i]); } if (any) focus_top(); else cycle(); notify_list(); return; }
-        if ((mods & M_CTRL) && !(mods & (M_ALT | M_SHIFT)) && u == 0x1A && focus && lay(focus) == 1) { send(focus, EV_CLOSE, 0, 0, 0, 0, 0); return; }   /* Ctrl+W: cerrar ventana */
+        if ((mods & M_CTRL) && !(mods & (M_ALT | M_SHIFT)) && u == 0x1A && focus && lay(focus) == 1 && !focus->modkb) { send(focus, EV_CLOSE, 0, 0, 0, 0, 0); return; }   /* Ctrl+W: cerrar ventana */
     }
     if (down && u == 0x46) { for (int i = 0; i < nz; i++) if ((z[i]->flags & WF_PANEL) && z[i]->proc->pid == 1) { send(z[i], EV_KEY, 0, 0, u, 0, 0); break; } return; } /* Impr Pant: al escritorio */
     win_t *lk = lockw(); if (lk) { if (focus != lk) set_focus(lk); send(lk, down ? EV_KEY : EV_KEYUP, 0, 0, u, down ? key_translate(u, mods) : 0, 0); return; }
@@ -460,7 +473,7 @@ int wm_create(const zwincfg_t *c, const char *title) {
     if (small) { int top = TITLE + (T.panel_top ? ph : 0), bot = scr_h - (T.panel_top ? 0 : ph) - 1;
         w->x = MAX(1, MIN(w->x, (int)scr_w - 1 - w->w)); w->y = MAX(top, MIN(w->y, bot - w->h)); }
     w->used = 1; z_insert(w); dirty_win(w);
-    if (lay(w) == 1 || lay(w) == 3 || lay(w) == 4) set_focus(w);
+    if ((lay(w) == 1 || lay(w) == 3 || lay(w) == 4) && !(w->flags & WF_NOFOCUS)) set_focus(w);
     notify_list(); mutex_unlock(&wm);
     return id;
 }
@@ -518,6 +531,8 @@ int wm_op(int id, int op, i64 a, i64 b) {
     case 4: do_max(w); break;
     case 5: send(w, EV_CLOSE, (int)a, 0, 0, 0, 0); break;   /* a: 0 cerrar, 1 el equipo se apaga (pregunta si guardar), 2 se apaga y nadie contesta (guarda sin preguntar) */
     case 6: w->nocur = !!a; cursor_dirty(); break;   /* 1: no pintar el puntero sobre esta ventana (el programa pinta el suyo) */
+    case 8: if (w->proc == cur->proc) w->modkb = !!a; break;   /* 1: tambien Mayus, Ctrl, Alt y AltGr sueltas, y Ctrl+W (Polen) */
+    case 9: if (w->proc == cur->proc) do_full(w, !!a); break;   /* pantalla completa (Polen) */
     case 7: w->rawkb = !!a; break;   /* 1: todas las teclas tal cual mientras tenga el foco (escritorio remoto) */
 #ifdef ZZ_TACTIL
     case 20: r = osk_on ? (a == 2 ? osk_vis : osk_set(a)) : E_NOSYS; break;   /* teclado en pantalla: a = -1 cambiar, 0 ocultar, 1 mostrar, 2 consultar */

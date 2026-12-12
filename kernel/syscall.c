@@ -95,7 +95,7 @@ u64 syscall_dispatch(regs_t *r) {
     case 101: { PATHW(p, a, 1); UCHK(c, 8); return vfs_contig(p, b, (u64 *)c); }
     case 102: UCHK(a, sizeof(ztheme_t)); wm_theme_get((ztheme_t *)a); return 0;
     case 103: UCHK(a, sizeof(ztheme_t)); wm_theme_set((ztheme_t *)a); return 0;
-    case 104: UCHK(a, 24); rtc_write((u32 *)a); return 0;
+    case 104: if (!a) { extern int rtc_desfase(int, int); return rtc_desfase((int)b, (int)c); } UCHK(a, 24); rtc_write((u32 *)a); return 0;
     case 105: input_joy(a, (int)b, (int)c, 0x5A5A0001); return 0;
     case 107: { UCHK(a, b * 256); extern int usbprn_list(void *, int); return usbprn_list((void *)a, b); }
     case 110: { extern volatile u64 last_input; return (ticks - last_input) * 1000 / HZ; }
@@ -135,6 +135,9 @@ u64 syscall_dispatch(regs_t *r) {
        (0 poner FS, 1 poner GS, 2 leer FS, 3 leer GS) */
     case 118: return vmem_sys(a, b, c);
     case 120: thread_exit((int)a);   /* terminar solo este hilo */
+#ifdef __x86_64__
+    case 123: { extern long lx_native(u64, u64, u64); return lx_native(a, b, c); }   /* Polen (programas de Linux): kernel/polen/sys.c */
+#endif
     case 119:
 #ifndef __x86_64__
         return E_NOSYS;

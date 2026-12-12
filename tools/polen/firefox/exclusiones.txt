@@ -1,0 +1,21 @@
+# lo que Firefox no necesita del sistema de partida
+usr/share/man
+usr/share/doc
+usr/share/apk
+lib/apk
+usr/lib/apk
+sbin/apk
+usr/bin/apk
+etc/apk
+var/cache
+var/log
+media
+mnt
+srv
+usr/lib/firefox-esr/crashreporter
+usr/lib/firefox-esr/crashhelper
+usr/lib/libpulse*
+usr/lib/pulseaudio
+usr/share/hwdata
+usr/share/icons/Adwaita/cursors/wait
+usr/share/icons/Adwaita/cursors/progress

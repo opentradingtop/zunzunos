@@ -133,6 +133,7 @@ typedef struct task {
     zevent_t evq[EVQ]; volatile u32 evh, evt; volatile int ev_wait;
     u64 cpu_ticks;
     u64 fsb, gsb; u16 fss, gss; u8 segs;   /* bases FS/GS propias del hilo (Nectar: TEB de Windows); segs = las usa */
+    volatile u8 nopre; struct lxt *lx;   /* Polen: no quitarle el procesador dentro del kernel; datos de hilo de Linux */
 } task_t;
 #define NVR 48
 typedef struct { u64 lo, hi; } vrange_t;   /* zona de memoria reservada por el programa (z_vmem): paginas a demanda */
@@ -141,6 +142,7 @@ typedef struct proc {
     struct file *fds[MAXFD]; volatile int killed; int nthreads; char args[1024]; u64 mem_pages;
     int exit_code;
     u64 img_lo, img_hi; vrange_t vr[NVR]; int nvr;   /* imagen del programa y zonas reservadas con z_vmem */
+    struct lxp *lx;   /* Polen: proceso de Linux (kernel/polen) */
 } proc_t;
 int vm_region(proc_t *p, u64 a); long vmem_sys(long op, u64 a, u64 n);
 extern task_t *cur;
@@ -270,7 +272,7 @@ i64 sock_recv(file_t *, void *, u64, int timeout); int sock_bind(file_t *, int p
 void sock_close(file_t *); i64 sock_sendto(file_t *, u32, int, const void *, u64); file_t *sock_file(int type);
 
 /* --- sonido --- */
-void snd_init(void); i64 snd_write(const void *, u64); int snd_info(char *, int); int snd_volume(int); int snd_space(void); int rec_start(void); i64 rec_read(void *, u64); void rec_stop(void); void rec_gain(int);
+void snd_init(void); i64 snd_write(const void *, u64); int snd_info(char *, int); int snd_volume(int); int snd_space(void); i64 snd_mix(u64 *pos, const void *, u64, u32 lim); u32 snd_pending(u64 pos); u32 snd_ahead(void); int snd_ok(void); extern void (*snd_hook)(void); int rec_start(void); i64 rec_read(void *, u64); void rec_stop(void); void rec_gain(int);
 void backlight_init(void); int backlight_get(void); int backlight_set(int);
 
 int fd_alloc(file_t *);

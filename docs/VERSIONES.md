@@ -3,6 +3,45 @@
 La cifra está en `user/lib/version.h` y sube con cada actualización que se graba en la memoria USB o se publica.
 Se ve en Acerca de y en la primera línea del registro de arranque (y por tanto en `DIAGNOST.TXT`).
 
+## 2.18 — 12/12/2026
+
+**Firefox no cargaba ninguna página en un PC de verdad** (visto en un ThinkPad X220 con la 2.17). El fallo no era de
+Firefox, sino del TCP de ZunzúnOS, y en QEMU no se notaba porque su red no pierde, desordena ni limita paquetes:
+- Cada servidor anuncia el tamaño máximo de segmento que admite (Google 1412, Wikipedia 1432…). ZunzúnOS no lo leía y
+  enviaba siempre 1460, así que el saludo TLS de Firefox, que ocupa más de un paquete, se perdía. Ahora lo respeta, hace
+  caso de los avisos de los routers (ICMP «hace falta fragmentar») y, si un router calla, prueba con paquetes menores.
+  Podía afectar también a otros envíos largos, como los adjuntos del Correo.
+- Los paquetes que llegaban **desordenados** se tiraban y el servidor tenía que repetirlos todos. Ahora se guardan.
+- Tres acuses repetidos hacen reenviar lo que falta sin esperar al reloj.
+- Pruebas nuevas con redes como las de verdad: `tools/cable.py` y `tools/tcp_test.py`.
+
+Comprobado después en el mismo X220: Firefox carga páginas y reproduce vídeos de YouTube.
+
+Además:
+- **Reloj del equipo en hora universal** (Configuración → Fecha y hora): para los PC que también tienen Linux, donde la
+  hora salía atrasada o adelantada. Se guarda por equipo y sigue los cambios de verano e invierno de la zona elegida.
+- El registro ya no se llena con los datos de la tarjeta de red cuando no hay cable: en `DIAGNOST.TXT` se conserva el
+  arranque.
+- Los archivos de los programas de Linux tenían la fecha adelantada y Firefox revisaba las letras cada 30 segundos.
+
+## 2.17 — 12/12/2026
+
+**Firefox en ZunzúnOS.** Se puede instalar Firefox completo, sin modificar, desde el archivo `FIREFOX.ZPK`, que se hace
+con `tools/polen/firefox.sh` y no forma parte del sistema (docs/POLEN.md). Solo en PC de 64 bits con 2 GB de memoria o
+más; probado en QEMU, todavía no en un PC de verdad.
+- **Polen**, capa propia del núcleo (`kernel/polen`) que ejecuta programas de Linux x86-64: procesos, hilos, señales,
+  `futex`, `epoll`, memoria compartida, sockets, filtros seccomp y archivos. Con un servidor Wayland propio
+  (`user/apps/polen`): ventanas, menús, teclado, ratón, portapapeles y arrastrar y soltar.
+- Se instala con doble clic, sale en Inicio → Internet y se quita en Configuración → Desinstalar programas. Sus datos se
+  guardan al cerrarlo, cada 10 minutos y al apagar o reiniciar el equipo (también desde el Terminal).
+- La **Guardia de red** lo trata como a un programa más, y ahora pregunta con el nombre del sitio. Los programas de Linux
+  solo ven los documentos y los demás discos, no los ajustes del sistema.
+- **Varios programas pueden sonar a la vez**: el núcleo mezcla el sonido de los programas de Linux.
+- **Zona horaria** en Configuración → Fecha y hora (la usa Firefox).
+- La ventana de permiso de la Guardia ya no puede quedar tapada por otra ventana.
+- `DIAGNOST.TXT` se guarda también al abrir y al cerrar Firefox.
+- Corregido: la **rueda del ratón** iba al revés en los ratones PS/2 (y en el Terminal, en los USB).
+
 ## 2.16 — 03/12/2026
 
 **Sistema de 32 bits para PC antiguos** (Asus Eee PC 701, 900, 900A, 901, 1000, 1000H, 1001, 1005, 1015, y PC con

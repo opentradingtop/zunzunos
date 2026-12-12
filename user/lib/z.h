@@ -154,6 +154,7 @@ static inline int z_parts(const char *n, zpart *o, int m) { return SC3(98, n, o,
 static inline int z_fat_contig(const char *p, u64 size, u64 *lba) { return SC3(101, p, size, lba); }
 static inline void z_theme_get(ztheme *t) { SC1(102, t); }
 static inline void z_rtc_set(const u32 *t) { SC1(104, t); }
+static inline int z_rtc_desfase(int pon, int min) { return (int)SC3(104, 0, pon, min); }
 static inline void z_joy_inject(u32 b, int dx, int dy) { SC3(105, b, dx, dy); }
 static inline int z_eject(const char *dev) { return SC1(106, dev); }
 /* clonador: 0 desmonta las particiones de un disco, 1 cuenta sus escrituras, 2 congela sus unidades (solo lectura), 3 las descongela */
@@ -268,8 +269,8 @@ int z_bmp_decode(const u8 *d, long n, u32 **out, int *w, int *h);
 int z_img_load(const char *p, u32 **out, int *w, int *h);
 /* idioma */
 /* ajustes guardados en /sys/ZUNZUN/AJUSTES.TXT */
-int z_cfg_get(const char *key, int def); void z_cfg_gets(const char *key, char *out, int cap); void z_cfg_set(const char *key, int v); void z_cfg_sets(const char *key, const char *v);
-typedef struct { const char *name, *bin; u32 col; const char *sym; int fam; } zapp; extern const char *const z_fams[]; extern const u32 z_famcol[]; extern const int z_nfams; const char *z_app_for(const char *path); int z_open_path(const char *path); extern const zapp z_apps[]; extern const int z_napps; int z_hidden(const char *bin); void z_set_hidden(const char *bin, int hide); void z_notify(void); void z_flag(zwin *w, int x, int y, int lang);
+extern const char *const z_zonas[]; int z_zona_min(const char *zona, long utc); int z_reloj_utc(int pon); void z_reloj(void); void z_zona(char *out, int cap); int z_cfg_get(const char *key, int def); void z_cfg_gets(const char *key, char *out, int cap); void z_cfg_set(const char *key, int v); void z_cfg_sets(const char *key, const char *v);
+typedef struct { const char *name, *bin; u32 col; const char *sym; int fam; } zapp; extern const char *const z_fams[]; extern const u32 z_famcol[]; extern const int z_nfams; const char *z_app_for(const char *path); int z_open_path(const char *path); extern const zapp z_apps[]; extern const int z_napps; int z_firefox(void); void z_firefox_fin(void); void z_diag(void); int z_hidden(const char *bin); void z_set_hidden(const char *bin, int hide); void z_notify(void); void z_flag(zwin *w, int x, int y, int lang);
 /* papelera, menus y fechas */
 int ui_edit_menu(zwin *w, zevent *e); int z_trash(const char *path); int ui_menu(int sx, int sy, const char **items, int n); void zw_screen(zwin *w, int x, int y, int *sx, int *sy);
 void z_fmt_date(const u32 *t, int fmt, char *o, int cap); void z_fmt_time(const u32 *t, int h24, int secs, char *o, int cap); int z_weekday(int y, int m, int d); const char *z_month(int m);

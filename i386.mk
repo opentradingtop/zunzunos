@@ -47,7 +47,7 @@ $(I)/rd/apps $(I)/rd/browser: $(IWOBJ)
 $(I)/rd/%: $(I)/a/%.o $(ILOBJ) user/lib/app.ld | $(I)/rd
 	$(LD) -m elf_i386 -T user/lib/app.ld --gc-sections --oformat binary -z noexecstack -o $@ $(ILOBJ) $< $(IEXTRA)
 # navjs y jsconsola (Colibri usa long double) y Nectar (programas de Windows) aun no estan en 32 bits
-I386_SIN := navjs jsconsola nectar
+I386_SIN := navjs jsconsola nectar polen
 IAPPS := $(filter-out $(patsubst %,$(I)/rd/%,$(I386_SIN)),$(patsubst user/apps/%.c,$(I)/rd/%,$(wildcard user/apps/*.c)))
 
 $(I)/INITRD32.BIN: $(IAPPS) $(RES) tools/mkinitrd.py $(B)/boot.bin $(I)/KERNEL32.BIN

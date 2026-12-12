@@ -43,8 +43,8 @@ void *memcpy(void *d, const void *s, size_t n) {
     return r;
 }
 void *memset(void *d, int v, size_t n) {
-    void *r = d;
-    __asm__ volatile("rep stosb" : "+D"(d), "+c"(n) : "a"(v) : "memory");
+    void *r = d; u64 w = (u8)v * 0x0101010101010101UL;
+    __asm__ volatile("mov %%rcx,%%rdx; shr $3,%%rcx; rep stosq; mov %%rdx,%%rcx; and $7,%%rcx; rep stosb" : "+D"(d), "+c"(n) : "a"(w) : "rdx", "memory");
     return r;
 }
 #endif

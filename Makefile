@@ -15,7 +15,9 @@ UCFLAGS := -target x86_64-unknown-none-elf -std=gnu11 -O2 -g0 -Wall -Wextra \
 	-mcmodel=small -msse2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Iuser/lib
 
 KSRC := $(wildcard kernel/*.c)
-KOBJ := $(B)/k/start.o $(patsubst kernel/%.c,$(B)/k/%.o,$(KSRC))
+# Polen (kernel/polen): los programas de Linux; solo en x86-64
+PKSRC := $(wildcard kernel/polen/*.c)
+KOBJ := $(B)/k/start.o $(patsubst kernel/%.c,$(B)/k/%.o,$(KSRC)) $(patsubst kernel/polen/%.c,$(B)/k/polen_%.o,$(PKSRC))
 LSRC := $(wildcard user/lib/*.c)
 LOBJ := $(B)/u/crt0.o $(patsubst user/lib/%.c,$(B)/u/%.o,$(LSRC))
 APPS := $(patsubst user/apps/%.c,$(B)/rd/%,$(wildcard user/apps/*.c))
@@ -41,6 +43,12 @@ $(B)/k/start.o: kernel/start.S | $(B)/k
 	$(CC) -target x86_64-unknown-none-elf -c $< -o $@
 $(B)/k/%.o: kernel/%.c kernel/kernel.h user/lib/version.h | $(B)/k
 	$(CC) $(KCFLAGS) -c $< -o $@
+$(B)/k/polen_%.o: kernel/polen/%.c kernel/polen/polen.h kernel/kernel.h | $(B)/k
+	$(CC) $(KCFLAGS) -I$(B)/k -c $< -o $@
+$(B)/k/vdso.so: kernel/polen/vdso/vdso.c kernel/polen/vdso/vdso.ld | $(B)/k
+	$(CC) -target x86_64-unknown-none-elf -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -mgeneral-regs-only -fPIC -c $< -o $(B)/k/vdso.oo
+	$(LD) -shared --hash-style=sysv --no-undefined -soname linux-vdso.so.1 -T kernel/polen/vdso/vdso.ld -o $@ $(B)/k/vdso.oo
+$(B)/k/polen_proc.o: $(B)/k/vdso.so
 $(B)/KERNEL.BIN: $(KOBJ) kernel/kernel.ld
 	$(LD) -T kernel/kernel.ld --oformat binary -z noexecstack -o $@ $(KOBJ)
 
@@ -81,6 +89,8 @@ $(patsubst %,$(B)/rd/%,$(JSAPPS)): $(CBOBJ)
 $(B)/a/alquimia.o: $(wildcard user/apps/alquimia/*.c) user/lib/zcrypto.h
 # Escritorio remoto: user/apps/remoto/*.c entra por #include en user/apps/remoto.c (lo mismo se compila para Linux)
 $(B)/a/remoto.o: $(wildcard user/apps/remoto/*.c user/apps/remoto/*.h) user/lib/zcrypto.h
+# Polen (programas de Linux): el servidor de ventanas entra por #include en user/apps/polen.c; la capa del kernel, en kernel/polen
+$(B)/a/polen.o: $(wildcard user/apps/polen/*.c user/apps/polen/*.h)
 # Nectar (programas de Windows): el motor esta en user/apps/nectar/ y entra por #include en user/apps/nectar.c.
 # Se carga en 0x7C000000 (cabecera ZUNAPP02) con su propio arranque y el puente entre 64 y 32 bits (puente.S).
 NXLOBJ := $(filter-out $(B)/u/crt0.o,$(LOBJ))

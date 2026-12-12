@@ -75,6 +75,63 @@ isr_return:
     add $16, %rsp
     iretq
 
+# --- Polen: programas de Linux ---
+# entrada de la instruccion "syscall": rcx = vuelta, r11 = banderas, interrupciones cortadas (SFMASK).
+# Se arma en la pila del kernel el mismo marco que deja una interrupcion y se vuelve por isr_return.
+.globl lx_entry
+lx_entry:
+    mov %rsp, lx_ursp(%rip)
+    mov lx_krsp(%rip), %rsp
+    pushq $0x23
+    pushq lx_ursp(%rip)
+    push %r11
+    pushq $0x2B
+    push %rcx
+    pushq $0
+    pushq $0x80
+    push %rax
+    push %rbx
+    push %rcx
+    push %rdx
+    push %rsi
+    push %rdi
+    push %rbp
+    push %r8
+    push %r9
+    push %r10
+    push %r11
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+    mov %rsp, %rdi
+    cld
+    xor %ebp, %ebp
+    call lx_dispatch
+    jmp isr_return
+# primer arranque de un programa lanzado desde uno nativo: rsp apunta a su marco de registros
+.globl lx_start
+lx_start:
+    mov %rsp, %rdi
+    xor %ebp, %ebp
+    call lx_first
+    jmp isr_return
+# int ucopy(void *d, const void *s, u64 n): copia con direcciones del programa; si una no vale, isr_dispatch salta a ucopy_err
+.globl ucopy, ucopy_end, ucopy_err
+ucopy:
+    mov %rdx, %rcx
+    shr $3, %rcx
+    rep movsq
+    mov %edx, %ecx
+    and $7, %ecx
+    rep movsb
+    xor %eax, %eax
+ucopy_end:
+    ret
+ucopy_err:
+    mov $-14, %eax
+    ret
+
 # void switch_context(u64 *old_rsp, u64 new_rsp)
 .globl switch_context
 switch_context:
